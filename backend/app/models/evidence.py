@@ -97,3 +97,8 @@ class Evidence(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    progress_records = relationship(
+        "ProgressRecord",
+        back_populates="evidence",
+        passive_deletes=True,
+    )

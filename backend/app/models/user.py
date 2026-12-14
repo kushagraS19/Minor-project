@@ -68,3 +68,8 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    progress_records = relationship(
+        "ProgressRecord",
+        back_populates="recorded_by",
+        passive_deletes=True,
+    )
