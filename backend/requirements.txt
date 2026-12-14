@@ -4,3 +4,7 @@ pydantic-settings
 sqlalchemy[asyncio]
 asyncpg
 alembic
+pwdlib[argon2]
+email-validator
+pytest
+httpx

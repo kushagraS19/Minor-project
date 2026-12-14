@@ -1,18 +1,39 @@
-from sqlalchemy import Column, DateTime, Integer, String, func
+from enum import Enum
+
+from sqlalchemy import CheckConstraint, Column, DateTime, Integer, String, func
 from sqlalchemy.orm import relationship
 
 from app.db.base import Base
+
+
+class UserRole(str, Enum):
+    """Allowed user roles in SiteSightAI."""
+
+    PROJECT_MANAGER = "project_manager"
+    SITE_ENGINEER = "site_engineer"
 
 
 class User(Base):
     """Represents a user who can create and own construction projects."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('project_manager', 'site_engineer')",
+            name="ck_users_role_valid",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String(100), unique=True, nullable=False, index=True)
     email = Column(String(255), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
+    role = Column(
+        String(50),
+        nullable=False,
+        default=UserRole.PROJECT_MANAGER.value,
+        server_default=UserRole.PROJECT_MANAGER.value,
+    )
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     # One user can own multiple projects
