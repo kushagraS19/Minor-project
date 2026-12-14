@@ -56,3 +56,9 @@ class User(Base):
         back_populates="assigned_engineers",
         viewonly=True,
     )
+    evidences = relationship(
+        "Evidence",
+        back_populates="uploaded_by",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

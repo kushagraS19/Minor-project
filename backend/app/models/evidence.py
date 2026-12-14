@@ -1,0 +1,96 @@
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    String,
+    func,
+)
+from sqlalchemy.orm import relationship
+
+from app.db.base import Base
+
+
+class Evidence(Base):
+    """Stores photo/video construction evidence uploaded by assigned site engineers."""
+
+    __tablename__ = "evidences"
+    __table_args__ = (
+        CheckConstraint(
+            "media_type IN ('photo', 'video')",
+            name="ck_evidences_media_type_valid",
+        ),
+        CheckConstraint(
+            "file_size > 0",
+            name="ck_evidences_file_size_positive",
+        ),
+        CheckConstraint(
+            "latitude >= -90 AND latitude <= 90",
+            name="ck_evidences_latitude_range",
+        ),
+        CheckConstraint(
+            "longitude >= -180 AND longitude <= 180",
+            name="ck_evidences_longitude_range",
+        ),
+        CheckConstraint(
+            "location_verification_status IN ('pending', 'verified', 'rejected')",
+            name="ck_evidences_location_status_valid",
+        ),
+        # Ensures the activity referenced by activity_id belongs to project_id
+        ForeignKeyConstraint(
+            ["activity_id", "project_id"],
+            ["activities.id", "activities.project_id"],
+            ondelete="CASCADE",
+            name="fk_evidences_activity_project",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(
+        Integer,
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    activity_id = Column(
+        Integer,
+        nullable=False,
+        index=True,
+    )
+    uploaded_by_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    file_path = Column(String(500), nullable=False)
+    original_filename = Column(String(255), nullable=False)
+    media_type = Column(String(20), nullable=False)
+    mime_type = Column(String(100), nullable=False)
+    file_size = Column(Integer, nullable=False)
+    captured_at = Column(DateTime(timezone=True), nullable=False)
+    uploaded_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    location_verification_status = Column(
+        String(50),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+
+    # Relationships
+    project = relationship(
+        "Project",
+        back_populates="evidences",
+        overlaps="activity,evidences",
+    )
+    activity = relationship(
+        "Activity",
+        back_populates="evidences",
+        overlaps="evidences,project",
+    )
+    uploaded_by = relationship("User", back_populates="evidences")
