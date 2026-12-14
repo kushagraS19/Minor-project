@@ -62,3 +62,9 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    analysis_jobs = relationship(
+        "AnalysisJob",
+        back_populates="requested_by",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

@@ -91,3 +91,9 @@ class Evidence(Base):
         overlaps="evidences,project",
     )
     uploaded_by = relationship("User", back_populates="evidences")
+    analysis_jobs = relationship(
+        "AnalysisJob",
+        back_populates="evidence",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

@@ -77,3 +77,9 @@ class Activity(Base):
         passive_deletes=True,
         overlaps="evidences,project",
     )
+    analysis_jobs = relationship(
+        "AnalysisJob",
+        back_populates="activity",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
