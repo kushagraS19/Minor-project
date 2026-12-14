@@ -43,3 +43,16 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    # Site engineer assignments across projects
+    project_assignments = relationship(
+        "ProjectAssignment",
+        back_populates="engineer",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    assigned_projects = relationship(
+        "Project",
+        secondary="project_assignments",
+        back_populates="assigned_engineers",
+        viewonly=True,
+    )

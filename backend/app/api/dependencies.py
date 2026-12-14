@@ -54,3 +54,21 @@ async def get_current_user(
         raise _unauthorized_error("User not found or role mismatch.")
 
     return user
+
+
+def require_role(required_role: UserRole):
+    """Build a dependency that allows only users with the given role."""
+
+    async def role_checker(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role != required_role.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This action requires the {required_role.value} role.",
+            )
+        return current_user
+
+    return role_checker
+
+
+require_project_manager = require_role(UserRole.PROJECT_MANAGER)
+require_site_engineer = require_role(UserRole.SITE_ENGINEER)
