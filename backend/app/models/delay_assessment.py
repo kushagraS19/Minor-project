@@ -1,4 +1,5 @@
 from sqlalchemy import (
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -18,6 +19,14 @@ class DelayAssessment(Base):
 
     __tablename__ = "delay_assessments"
     __table_args__ = (
+        CheckConstraint(
+            "status IN ('on_track', 'at_risk', 'delayed', 'not_yet_due')",
+            name="ck_delay_assessments_status_valid",
+        ),
+        CheckConstraint(
+            "variance_days >= 0",
+            name="ck_delay_assessments_variance_days_non_negative",
+        ),
         # Ensures the referenced activity belongs to the referenced project
         ForeignKeyConstraint(
             ["activity_id", "project_id"],
