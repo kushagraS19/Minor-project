@@ -83,3 +83,10 @@ class Activity(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    progress_records = relationship(
+        "ProgressRecord",
+        back_populates="activity",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="progress_records,project",
+    )

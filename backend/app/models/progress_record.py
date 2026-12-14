@@ -1,0 +1,94 @@
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.orm import relationship
+
+from app.db.base import Base
+
+
+class ProgressRecord(Base):
+    """Stores AI-estimated or manager-confirmed activity progress history."""
+
+    __tablename__ = "progress_records"
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('ai_estimate', 'manual_confirmation')",
+            name="ck_progress_records_source_valid",
+        ),
+        CheckConstraint(
+            "progress_percentage >= 0 AND progress_percentage <= 100",
+            name="ck_progress_records_percentage_range",
+        ),
+        CheckConstraint(
+            "confidence_score IS NULL OR (confidence_score >= 0 AND confidence_score <= 1)",
+            name="ck_progress_records_confidence_range",
+        ),
+        # Ensures the activity belongs to the specified project
+        ForeignKeyConstraint(
+            ["activity_id", "project_id"],
+            ["activities.id", "activities.project_id"],
+            ondelete="CASCADE",
+            name="fk_progress_records_activity_project",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(
+        Integer,
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    activity_id = Column(
+        Integer,
+        nullable=False,
+        index=True,
+    )
+    evidence_id = Column(
+        Integer,
+        ForeignKey("evidences.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    analysis_job_id = Column(
+        Integer,
+        ForeignKey("analysis_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    recorded_by_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    source = Column(String(30), nullable=False, index=True)
+    progress_percentage = Column(Float, nullable=False)
+    remaining_work_estimate = Column(Text, nullable=True)
+    confidence_score = Column(Float, nullable=True)
+    notes = Column(Text, nullable=True)
+    recorded_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    # Relationships
+    project = relationship(
+        "Project",
+        back_populates="progress_records",
+        overlaps="activity,progress_records",
+    )
+    activity = relationship(
+        "Activity",
+        back_populates="progress_records",
+        overlaps="progress_records,project",
+    )
+    evidence = relationship("Evidence", back_populates="progress_records")
+    analysis_job = relationship("AnalysisJob", back_populates="progress_records")
+    recorded_by = relationship("User", back_populates="progress_records")

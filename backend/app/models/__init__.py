@@ -5,6 +5,7 @@ from app.models.analysis_result import AnalysisResult
 from app.models.delay_assessment import DelayAssessment
 from app.models.evidence import Evidence
 from app.models.milestone import Milestone
+from app.models.progress_record import ProgressRecord
 from app.models.progress_update import ProgressUpdate
 from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
@@ -16,6 +17,7 @@ __all__ = [
     "Project",
     "Activity",
     "Milestone",
+    "ProgressRecord",
     "ProgressUpdate",
     "ProjectAssignment",
     "AnalysisJob",

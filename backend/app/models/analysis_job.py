@@ -70,3 +70,8 @@ class AnalysisJob(Base):
     project = relationship("Project", back_populates="analysis_jobs")
     activity = relationship("Activity", back_populates="analysis_jobs")
     requested_by = relationship("User", back_populates="analysis_jobs")
+    progress_records = relationship(
+        "ProgressRecord",
+        back_populates="analysis_job",
+        passive_deletes=True,
+    )

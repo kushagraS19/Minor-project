@@ -18,6 +18,7 @@ from app.models import (  # noqa: F401
     DelayAssessment,
     Evidence,
     Milestone,
+    ProgressRecord,
     ProgressUpdate,
     Project,
     ProjectAssignment,
