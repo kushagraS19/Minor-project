@@ -15,6 +15,7 @@ from app.models import (  # noqa: F401
     Activity,
     AnalysisResult,
     DelayAssessment,
+    Evidence,
     Milestone,
     ProgressUpdate,
     Project,

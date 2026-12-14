@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, gt=0)
 
+    # Local media upload settings (stored outside publicly served paths)
+    UPLOAD_DIR: str = str(Path(__file__).resolve().parents[2] / "uploads")
+    MAX_PHOTO_SIZE_MB: int = Field(default=10, gt=0)
+    MAX_VIDEO_SIZE_MB: int = Field(default=50, gt=0)
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,
         env_file_encoding="utf-8",
