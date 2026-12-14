@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE_PATH = Path(__file__).resolve().parents[2] / ".env"
@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = str(Path(__file__).resolve().parents[2] / "uploads")
     MAX_PHOTO_SIZE_MB: int = Field(default=10, gt=0)
     MAX_VIDEO_SIZE_MB: int = Field(default=50, gt=0)
+
+    # AI / LLM and Embedding settings (optional; app starts without GEMINI_API_KEY)
+    LLM_PROVIDER: str = "gemini"
+    GEMINI_API_KEY: SecretStr | None = None
+    LLM_MODEL: str = "gemini-2.5-flash"
+    EMBEDDING_MODEL: str = "gemini-embedding-001"
+    LLM_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,
