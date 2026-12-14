@@ -5,6 +5,7 @@ Backend API for **SiteSightAI**, an AI-driven construction progress monitoring a
 ## Prerequisites
 
 - Python 3.10 or higher
+- PostgreSQL (running locally or accessible over the network)
 
 ## Setup Instructions
 
@@ -48,15 +49,21 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 5. Configure environment variables (optional)
+### 5. Configure PostgreSQL (`DATABASE_URL`)
 
-Copy `.env.example` to `.env` if you want to customize local settings:
+1. Copy `.env.example` to `.env`:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-*(Default values are already provided in `app/core/config.py`, so the app runs even without a `.env` file.)*
+2. Update `DATABASE_URL` in `backend/.env` with your PostgreSQL credentials in the async `asyncpg` format:
+
+```env
+DATABASE_URL=postgresql+asyncpg://username:password@host:5432/database_name
+```
+
+3. Make sure your PostgreSQL server is running and the target database exists.
 
 ## Running the Server
 
@@ -67,6 +74,16 @@ uvicorn app.main:app --reload
 ```
 
 The server will start at `http://127.0.0.1:8000`.
+
+## Verifying Database Connectivity
+
+Run the database connectivity test from inside the `backend/` directory:
+
+```bash
+python -m tests.test_database
+```
+
+This runs a `SELECT 1` query against PostgreSQL using SQLAlchemy's async engine and `AsyncSession`.
 
 ## API Documentation & Health Check
 
