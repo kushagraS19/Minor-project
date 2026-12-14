@@ -12,7 +12,6 @@ from app.services.evidence_service import (
     ActivityNotInProjectError,
     EvidenceFileTooLargeError,
     EvidenceNotFoundError,
-    InvalidCoordinatesError,
     InvalidEvidenceFileError,
     delete_evidence,
     get_evidence_by_id,
@@ -32,8 +31,6 @@ def _handle_evidence_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     if isinstance(exc, EvidenceFileTooLargeError):
         return HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc))
-    if isinstance(exc, InvalidCoordinatesError):
-        return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     if isinstance(exc, InvalidEvidenceFileError):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -48,8 +45,8 @@ async def submit_evidence(
     project_id: int,
     activity_id: int = Form(...),
     captured_at: datetime = Form(...),
-    latitude: float = Form(...),
-    longitude: float = Form(...),
+    latitude: float | None = Form(default=None),
+    longitude: float | None = Form(default=None),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -70,7 +67,6 @@ async def submit_evidence(
         ProjectNotFoundError,
         ProjectPermissionError,
         ActivityNotInProjectError,
-        InvalidCoordinatesError,
         InvalidEvidenceFileError,
         EvidenceFileTooLargeError,
     ) as exc:
@@ -83,12 +79,19 @@ async def submit_evidence(
 async def list_evidence(
     project_id: int,
     activity_id: int | None = Query(default=None),
+    location_verification_status: str | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[EvidenceResponse]:
     """List all evidence records for an owned or assigned project."""
     try:
-        evidences = await list_project_evidence(db, project_id, current_user, activity_id)
+        evidences = await list_project_evidence(
+            db,
+            project_id,
+            current_user,
+            activity_id=activity_id,
+            location_verification_status=location_verification_status,
+        )
     except (ProjectNotFoundError, ProjectPermissionError) as exc:
         raise _handle_evidence_error(exc) from exc
     return [EvidenceResponse.model_validate(item) for item in evidences]

@@ -28,15 +28,11 @@ class Evidence(Base):
             name="ck_evidences_file_size_positive",
         ),
         CheckConstraint(
-            "latitude >= -90 AND latitude <= 90",
-            name="ck_evidences_latitude_range",
+            "distance_meters IS NULL OR distance_meters >= 0",
+            name="ck_evidences_distance_non_negative",
         ),
         CheckConstraint(
-            "longitude >= -180 AND longitude <= 180",
-            name="ck_evidences_longitude_range",
-        ),
-        CheckConstraint(
-            "location_verification_status IN ('pending', 'verified', 'rejected')",
+            "location_verification_status IN ('pending', 'verified', 'outside_geofence', 'unverified')",
             name="ck_evidences_location_status_valid",
         ),
         # Ensures the activity referenced by activity_id belongs to project_id
@@ -73,13 +69,14 @@ class Evidence(Base):
     file_size = Column(Integer, nullable=False)
     captured_at = Column(DateTime(timezone=True), nullable=False)
     uploaded_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    latitude = Column(Float, nullable=False)
-    longitude = Column(Float, nullable=False)
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+    distance_meters = Column(Float, nullable=True)
     location_verification_status = Column(
         String(50),
         nullable=False,
-        default="pending",
-        server_default="pending",
+        default="unverified",
+        server_default="unverified",
     )
 
     # Relationships

@@ -8,6 +8,7 @@ from app.schemas.project import (
     ProjectAssignmentCreateRequest,
     ProjectAssignmentResponse,
     ProjectCreateRequest,
+    ProjectLocationUpdateRequest,
     ProjectResponse,
 )
 from app.services.project_service import (
@@ -22,6 +23,7 @@ from app.services.project_service import (
     list_assigned_projects,
     list_owned_projects,
     remove_engineer_from_project,
+    update_project_location,
 )
 
 router = APIRouter(prefix="/api/projects", tags=["Projects"])
@@ -132,3 +134,32 @@ async def remove_engineer(
         ) from exc
 
     return {"detail": "Engineer removed from project."}
+
+
+@router.patch("/{project_id}/location", response_model=ProjectResponse)
+async def configure_project_location(
+    project_id: int,
+    location_data: ProjectLocationUpdateRequest,
+    current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> ProjectResponse:
+    """Update site GPS coordinates and geofence radius for an owned project."""
+    try:
+        project = await update_project_location(
+            db,
+            project_id=project_id,
+            manager_id=current_manager.id,
+            location_data=location_data,
+        )
+    except ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ProjectPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    return ProjectResponse.model_validate(project)

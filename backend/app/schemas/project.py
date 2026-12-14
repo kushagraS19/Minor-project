@@ -11,6 +11,13 @@ class ProjectCreateRequest(BaseModel):
     location: str | None = Field(default=None, max_length=255)
     planned_start_date: date
     planned_end_date: date
+    site_latitude: float | None = Field(
+        default=None, ge=-90.0, le=90.0, allow_inf_nan=False
+    )
+    site_longitude: float | None = Field(
+        default=None, ge=-180.0, le=180.0, allow_inf_nan=False
+    )
+    geofence_radius_meters: float = Field(default=200.0, gt=0.0, allow_inf_nan=False)
 
     @field_validator("name")
     @classmethod
@@ -22,11 +29,25 @@ class ProjectCreateRequest(BaseModel):
         return cleaned
 
     @model_validator(mode="after")
-    def validate_dates(self):
-        """Ensure planned_end_date is not earlier than planned_start_date."""
+    def validate_dates_and_coordinates(self):
+        """Ensure end date is valid and site coordinates are provided as a pair."""
         if self.planned_end_date < self.planned_start_date:
             raise ValueError("planned_end_date cannot be earlier than planned_start_date.")
+        has_lat = self.site_latitude is not None
+        has_lon = self.site_longitude is not None
+        if has_lat != has_lon:
+            raise ValueError("Both site_latitude and site_longitude must be provided together.")
         return self
+
+
+class ProjectLocationUpdateRequest(BaseModel):
+    """Request body for configuring or updating a project's site coordinates."""
+
+    site_latitude: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
+    site_longitude: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
+    geofence_radius_meters: float | None = Field(
+        default=None, gt=0.0, allow_inf_nan=False
+    )
 
 
 class ProjectResponse(BaseModel):
@@ -36,6 +57,9 @@ class ProjectResponse(BaseModel):
     name: str
     description: str | None
     location: str | None
+    site_latitude: float | None
+    site_longitude: float | None
+    geofence_radius_meters: float
     planned_start_date: date
     planned_end_date: date
     status: str

@@ -16,8 +16,9 @@ class EvidenceResponse(BaseModel):
     file_size: int
     captured_at: datetime
     uploaded_at: datetime
-    latitude: float
-    longitude: float
+    latitude: float | None
+    longitude: float | None
+    distance_meters: float | None
     location_verification_status: str
 
     model_config = ConfigDict(from_attributes=True)

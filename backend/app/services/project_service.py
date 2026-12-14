@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
-from app.schemas.project import ProjectCreateRequest
+from app.schemas.project import ProjectCreateRequest, ProjectLocationUpdateRequest
 
 
 class ProjectNotFoundError(Exception):
@@ -42,6 +42,9 @@ async def create_project(
         name=project_data.name,
         description=project_data.description,
         location=project_data.location,
+        site_latitude=project_data.site_latitude,
+        site_longitude=project_data.site_longitude,
+        geofence_radius_meters=project_data.geofence_radius_meters,
         planned_start_date=project_data.planned_start_date,
         planned_end_date=project_data.planned_end_date,
         created_by_id=manager_id,
@@ -147,3 +150,21 @@ async def remove_engineer_from_project(
 
     await db.delete(assignment)
     await db.commit()
+
+
+async def update_project_location(
+    db: AsyncSession,
+    project_id: int,
+    manager_id: int,
+    location_data: ProjectLocationUpdateRequest,
+) -> Project:
+    """Configure or update site GPS coordinates and geofence radius for an owned project."""
+    project = await _get_owned_project(db, project_id, manager_id)
+    project.site_latitude = location_data.site_latitude
+    project.site_longitude = location_data.site_longitude
+    if location_data.geofence_radius_meters is not None:
+        project.geofence_radius_meters = location_data.geofence_radius_meters
+
+    await db.commit()
+    await db.refresh(project)
+    return project
