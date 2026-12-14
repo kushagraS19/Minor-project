@@ -34,8 +34,28 @@ class UserRegisterRequest(BaseModel):
         return value
 
 
+class UserLoginRequest(BaseModel):
+    """Request body for logging in with email and password."""
+
+    email: EmailStr = Field(..., max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        """Normalize email to lowercase to match stored user records."""
+        return str(value).strip().lower()
+
+
+class TokenResponse(BaseModel):
+    """JWT access token response."""
+
+    access_token: str
+    token_type: str = "bearer"
+
+
 class UserResponse(BaseModel):
-    """Public user data returned after registration (never includes password_hash)."""
+    """Public user data returned after registration or /me (never includes password_hash)."""
 
     id: int
     username: str

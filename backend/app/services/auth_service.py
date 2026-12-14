@@ -2,7 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.models.user import User
 from app.schemas.auth import UserRegisterRequest
 
@@ -13,6 +13,10 @@ class UserAlreadyExistsError(Exception):
 
 class RegistrationError(Exception):
     """Raised when user registration fails due to a database constraint."""
+
+
+class InvalidCredentialsError(Exception):
+    """Raised when login credentials are invalid."""
 
 
 async def register_user(db: AsyncSession, user_data: UserRegisterRequest) -> User:
@@ -48,3 +52,18 @@ async def register_user(db: AsyncSession, user_data: UserRegisterRequest) -> Use
 
     await db.refresh(new_user)
     return new_user
+
+
+async def authenticate_user(db: AsyncSession, email: str, password: str) -> User:
+    """Verify user email and password, returning the user if valid."""
+    result = await db.execute(select(User).where(User.email == email))
+    user = result.scalar_one_or_none()
+    if user is None or not verify_password(password, user.password_hash):
+        raise InvalidCredentialsError("Invalid email or password.")
+    return user
+
+
+async def get_user_by_id(db: AsyncSession, user_id: int) -> User | None:
+    """Fetch a user record by primary key ID."""
+    result = await db.execute(select(User).where(User.id == user_id))
+    return result.scalar_one_or_none()
