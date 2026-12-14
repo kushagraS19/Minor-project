@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.activity import Activity
 from app.models.evidence import Evidence
+from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
@@ -39,6 +40,7 @@ CANONICAL_MIME_TYPES = {
 }
 
 CHUNK_SIZE = 64 * 1024  # 64 KB
+EARTH_RADIUS_METERS = 6_371_000.0
 
 
 class ActivityNotInProjectError(Exception):
@@ -57,15 +59,53 @@ class EvidenceFileTooLargeError(Exception):
     """Raised when the uploaded file exceeds the configured size limit."""
 
 
-class InvalidCoordinatesError(Exception):
-    """Raised when latitude or longitude values are invalid."""
+def calculate_haversine_distance_meters(
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+) -> float:
+    """Calculate great-circle distance in meters between two GPS coordinates."""
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    delta_phi = math.radians(lat2 - lat1)
+    delta_lambda = math.radians(lon2 - lon1)
+
+    a = (
+        math.sin(delta_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
+    )
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return round(EARTH_RADIUS_METERS * c, 2)
 
 
-def _validate_coordinates(latitude: float, longitude: float) -> None:
-    if not math.isfinite(latitude) or not (-90.0 <= latitude <= 90.0):
-        raise InvalidCoordinatesError("Latitude must be between -90 and 90.")
-    if not math.isfinite(longitude) or not (-180.0 <= longitude <= 180.0):
-        raise InvalidCoordinatesError("Longitude must be between -180 and 180.")
+def verify_evidence_location(
+    project: Project,
+    latitude: float | None,
+    longitude: float | None,
+) -> tuple[float | None, float | None, float | None, str]:
+    """Compare submitted GPS coordinates against project geofence settings."""
+    stored_lat = latitude if (latitude is not None and math.isfinite(latitude)) else None
+    stored_lon = longitude if (longitude is not None and math.isfinite(longitude)) else None
+
+    if stored_lat is None or stored_lon is None:
+        return stored_lat, stored_lon, None, "unverified"
+
+    if not (-90.0 <= stored_lat <= 90.0) or not (-180.0 <= stored_lon <= 180.0):
+        return stored_lat, stored_lon, None, "unverified"
+
+    if project.site_latitude is None or project.site_longitude is None:
+        return stored_lat, stored_lon, None, "unverified"
+
+    distance = calculate_haversine_distance_meters(
+        project.site_latitude,
+        project.site_longitude,
+        stored_lat,
+        stored_lon,
+    )
+    if distance <= project.geofence_radius_meters:
+        return stored_lat, stored_lon, distance, "verified"
+    return stored_lat, stored_lon, distance, "outside_geofence"
 
 
 def _validate_media_file(file: UploadFile) -> tuple[str, str, str, int, str]:
@@ -141,14 +181,14 @@ async def upload_evidence(
     user: User,
     file: UploadFile,
     captured_at: datetime,
-    latitude: float,
-    longitude: float,
+    latitude: float | None,
+    longitude: float | None,
 ) -> Evidence:
-    """Validate permissions, activity, coordinates, and file, then save evidence."""
+    """Validate permissions, activity, and file, verify location, and save evidence."""
     if user.role != UserRole.SITE_ENGINEER.value:
         raise ProjectPermissionError("Only assigned site engineers can upload evidence.")
 
-    await _get_project_or_404(db, project_id)
+    project = await _get_project_or_404(db, project_id)
 
     assignment_result = await db.execute(
         select(ProjectAssignment).where(
@@ -168,8 +208,10 @@ async def upload_evidence(
     if activity_result.scalar_one_or_none() is None:
         raise ActivityNotInProjectError("Activity not found in this project.")
 
-    _validate_coordinates(latitude, longitude)
     media_type, extension, mime_type, max_bytes, original_filename = _validate_media_file(file)
+    stored_lat, stored_lon, distance_meters, verification_status = verify_evidence_location(
+        project, latitude, longitude
+    )
     relative_path, file_size = await _save_upload_file(file, project_id, extension, max_bytes)
 
     evidence = Evidence(
@@ -182,9 +224,10 @@ async def upload_evidence(
         mime_type=mime_type,
         file_size=file_size,
         captured_at=captured_at,
-        latitude=latitude,
-        longitude=longitude,
-        location_verification_status="pending",
+        latitude=stored_lat,
+        longitude=stored_lon,
+        distance_meters=distance_meters,
+        location_verification_status=verification_status,
     )
     db.add(evidence)
 
@@ -205,6 +248,7 @@ async def list_project_evidence(
     project_id: int,
     user: User,
     activity_id: int | None = None,
+    location_verification_status: str | None = None,
 ) -> list[Evidence]:
     """List evidence records for an owned or assigned project."""
     await _verify_project_read_access(db, project_id, user)
@@ -212,6 +256,10 @@ async def list_project_evidence(
     query = select(Evidence).where(Evidence.project_id == project_id)
     if activity_id is not None:
         query = query.where(Evidence.activity_id == activity_id)
+    if location_verification_status is not None:
+        query = query.where(
+            Evidence.location_verification_status == location_verification_status
+        )
     query = query.order_by(Evidence.id.asc())
 
     result = await db.execute(query)

@@ -128,7 +128,7 @@ def test_photo_and_video_upload_listing_and_download(tmp_path, monkeypatch):
                 assert photo_data["file_size"] == len(photo_bytes)
                 assert photo_data["latitude"] == 28.6139
                 assert photo_data["longitude"] == 77.2090
-                assert photo_data["location_verification_status"] == "pending"
+                assert photo_data["location_verification_status"] == "unverified"
                 assert "file_path" not in photo_data
 
                 video_resp = await client.post(
@@ -259,19 +259,13 @@ def test_invalid_file_type_size_and_coordinates_rejected(tmp_path, monkeypatch):
                 )
                 assert oversized.status_code == 413
 
-                # Invalid coordinates
-                bad_coords = await client.post(
-                    f"/api/projects/{project_id}/evidence",
-                    headers={"Authorization": f"Bearer {eng_token}"},
-                    data={
-                        "activity_id": str(activity_id),
-                        "captured_at": "2026-02-05T10:30:00Z",
-                        "latitude": "95.0",
-                        "longitude": "77.2",
-                    },
-                    files={"file": ("ok.jpg", b"img", "image/jpeg")},
+                # Invalid project site coordinates are rejected
+                bad_site_coords = await client.patch(
+                    f"/api/projects/{project_id}/location",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={"site_latitude": 95.0, "site_longitude": 77.2},
                 )
-                assert bad_coords.status_code == 422
+                assert bad_site_coords.status_code == 422
 
                 # No orphan files left behind in tmp_path
                 saved_files = [p for p in Path(tmp_path).rglob("*") if p.is_file()]
