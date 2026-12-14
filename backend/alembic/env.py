@@ -13,6 +13,7 @@ from app.db.base import Base
 # Import all models so Base.metadata includes every table for Alembic
 from app.models import (  # noqa: F401
     Activity,
+    AnalysisJob,
     AnalysisResult,
     DelayAssessment,
     Evidence,
