@@ -8,13 +8,8 @@ class Settings(BaseSettings):
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = True
 
-    # Placeholder PostgreSQL settings for future database integration
-    POSTGRES_HOST: str = "localhost"
-    POSTGRES_PORT: int = 5432
-    POSTGRES_DB: str = "sitesightai"
-    POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = "your_password_here"
-    DATABASE_URL: str = "postgresql://postgres:your_password_here@localhost:5432/sitesightai"
+    # Async PostgreSQL connection URL
+    DATABASE_URL: str = "postgresql+asyncpg://username:password@localhost:5432/sitesightai"
 
     model_config = SettingsConfigDict(
         env_file=".env",

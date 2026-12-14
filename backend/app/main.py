@@ -1,12 +1,24 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.api.routes.health import router as health_router
 from app.core.config import settings
+from app.db.database import engine
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Dispose the database engine cleanly when the app shuts down."""
+    yield
+    await engine.dispose()
+
 
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     docs_url="/docs",
+    lifespan=lifespan,
 )
 
 app.include_router(health_router)
