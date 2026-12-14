@@ -1,0 +1,134 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.dependencies import require_project_manager, require_site_engineer
+from app.db.database import get_db
+from app.models.user import User
+from app.schemas.project import (
+    ProjectAssignmentCreateRequest,
+    ProjectAssignmentResponse,
+    ProjectCreateRequest,
+    ProjectResponse,
+)
+from app.services.project_service import (
+    AssignmentAlreadyExistsError,
+    AssignmentNotFoundError,
+    EngineerNotFoundError,
+    InvalidEngineerRoleError,
+    ProjectNotFoundError,
+    ProjectPermissionError,
+    assign_engineer_to_project,
+    create_project,
+    list_assigned_projects,
+    list_owned_projects,
+    remove_engineer_from_project,
+)
+
+router = APIRouter(prefix="/api/projects", tags=["Projects"])
+
+
+@router.post(
+    "",
+    response_model=ProjectResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_new_project(
+    project_data: ProjectCreateRequest,
+    current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> ProjectResponse:
+    """Create a new project owned by the authenticated project manager."""
+    project = await create_project(db, current_manager.id, project_data)
+    return ProjectResponse.model_validate(project)
+
+
+@router.get("", response_model=list[ProjectResponse])
+async def get_owned_projects(
+    current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> list[ProjectResponse]:
+    """List projects owned by the authenticated project manager."""
+    projects = await list_owned_projects(db, current_manager.id)
+    return [ProjectResponse.model_validate(project) for project in projects]
+
+
+@router.get("/assigned", response_model=list[ProjectResponse])
+async def get_assigned_projects(
+    current_engineer: User = Depends(require_site_engineer),
+    db: AsyncSession = Depends(get_db),
+) -> list[ProjectResponse]:
+    """List projects assigned to the authenticated site engineer."""
+    projects = await list_assigned_projects(db, current_engineer.id)
+    return [ProjectResponse.model_validate(project) for project in projects]
+
+
+@router.post(
+    "/{project_id}/assignments",
+    response_model=ProjectAssignmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def assign_engineer(
+    project_id: int,
+    assignment_data: ProjectAssignmentCreateRequest,
+    current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> ProjectAssignmentResponse:
+    """Assign a site engineer to a project owned by the authenticated manager."""
+    try:
+        assignment = await assign_engineer_to_project(
+            db,
+            project_id=project_id,
+            manager_id=current_manager.id,
+            engineer_id=assignment_data.engineer_id,
+        )
+    except (ProjectNotFoundError, EngineerNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ProjectPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except InvalidEngineerRoleError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except AssignmentAlreadyExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    return ProjectAssignmentResponse.model_validate(assignment)
+
+
+@router.delete("/{project_id}/assignments/{engineer_id}")
+async def remove_engineer(
+    project_id: int,
+    engineer_id: int,
+    current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Remove an assigned site engineer from an owned project."""
+    try:
+        await remove_engineer_from_project(
+            db,
+            project_id=project_id,
+            manager_id=current_manager.id,
+            engineer_id=engineer_id,
+        )
+    except (ProjectNotFoundError, AssignmentNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ProjectPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    return {"detail": "Engineer removed from project."}
