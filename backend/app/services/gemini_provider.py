@@ -1,5 +1,8 @@
+import asyncio
 import json
+import logging
 import math
+import re
 from typing import Any
 
 import httpx
@@ -12,6 +15,67 @@ from app.services.ai_providers import (
 )
 
 GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+TRANSIENT_HTTP_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_SAFE_STATUS_TOKEN_RE = re.compile(r"^[A-Z0-9_]{3,40}$")
+
+logger = logging.getLogger(__name__)
+
+
+def _extract_safe_upstream_status(response: httpx.Response) -> str | None:
+    """Extract only an uppercase Google error status code token without exposing raw text or keys."""
+    try:
+        payload = response.json()
+        if isinstance(payload, dict):
+            err = payload.get("error")
+            if isinstance(err, dict):
+                status_token = err.get("status")
+                if isinstance(status_token, str) and _SAFE_STATUS_TOKEN_RE.match(status_token):
+                    return status_token
+    except ValueError:
+        pass
+    return None
+
+
+def _compute_retry_delay(
+    response: httpx.Response | None,
+    attempt: int,
+    base_delay: float,
+) -> float:
+    """Compute bounded retry delay honoring small Retry-After headers when present."""
+    if response is not None:
+        raw_retry_after = response.headers.get("retry-after")
+        if raw_retry_after:
+            try:
+                parsed = float(raw_retry_after.strip())
+                if 0 < parsed <= 5.0:
+                    return parsed
+            except ValueError:
+                pass
+    return min(base_delay * (2**attempt), 4.0)
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if len(lines) >= 3 and lines[-1].strip().startswith("```"):
+            return "\n".join(lines[1:-1]).strip()
+    return cleaned
+
+
+def _classify_gemini_http_error(provider_label: str, model_name: str, status_code: int) -> str:
+    """Map upstream Gemini HTTP status codes to safe, actionable non-secret messages."""
+    if status_code in (401, 403):
+        return f"{provider_label} authentication failed (HTTP {status_code}). Check GEMINI_API_KEY."
+    if status_code == 404:
+        return f"Configured Gemini model '{model_name}' was not found or is unavailable (HTTP 404)."
+    if status_code == 429:
+        return f"{provider_label} quota or rate limit exceeded (HTTP 429). Please retry later."
+    if status_code == 400:
+        return f"{provider_label} rejected the request format (HTTP 400)."
+    if status_code >= 500:
+        return f"{provider_label} upstream service is temporarily unavailable (HTTP {status_code})."
+    return f"{provider_label} returned an error response (HTTP {status_code})."
 
 
 class GeminiLLMProvider(BaseLLMProvider):
@@ -22,13 +86,17 @@ class GeminiLLMProvider(BaseLLMProvider):
     def __init__(
         self,
         api_key: str,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = "gemini-3.5-flash-lite",
         timeout_seconds: float = 15.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        max_retries: int = 2,
+        retry_backoff_seconds: float = 0.6,
     ) -> None:
         super().__init__(model_name=model_name, timeout_seconds=timeout_seconds)
         self._api_key = api_key.strip()
         self._transport = transport
+        self._max_retries = max(0, max_retries)
+        self._retry_backoff_seconds = max(0.0, retry_backoff_seconds)
 
     async def generate_structured(
         self,
@@ -63,42 +131,93 @@ class GeminiLLMProvider(BaseLLMProvider):
             "x-goog-api-key": self._api_key,
         }
 
-        try:
-            async with httpx.AsyncClient(
-                timeout=effective_timeout,
-                transport=self._transport,
-            ) as client:
-                response = await client.post(url, json=payload, headers=headers)
-        except httpx.TimeoutException:
-            return LLMResponse(
-                success=False,
-                provider_name=self.name,
-                model_name=self.model_name,
-                error_message="LLM request timed out.",
-            )
-        except httpx.HTTPError:
-            return LLMResponse(
-                success=False,
-                provider_name=self.name,
-                model_name=self.model_name,
-                error_message="LLM provider request failed.",
-            )
+        response: httpx.Response | None = None
+        for attempt in range(self._max_retries + 1):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=effective_timeout,
+                    transport=self._transport,
+                ) as client:
+                    response = await client.post(url, json=payload, headers=headers)
+            except httpx.TimeoutException:
+                logger.warning(
+                    "Gemini LLM request timed out (model=%s, attempt=%d/%d).",
+                    self.model_name,
+                    attempt + 1,
+                    self._max_retries + 1,
+                )
+                if attempt < self._max_retries:
+                    await asyncio.sleep(
+                        _compute_retry_delay(None, attempt, self._retry_backoff_seconds)
+                    )
+                    continue
+                return LLMResponse(
+                    success=False,
+                    provider_name=self.name,
+                    model_name=self.model_name,
+                    error_message="LLM request timed out.",
+                )
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "Gemini LLM transport error (model=%s, type=%s, attempt=%d/%d).",
+                    self.model_name,
+                    type(exc).__name__,
+                    attempt + 1,
+                    self._max_retries + 1,
+                )
+                if attempt < self._max_retries:
+                    await asyncio.sleep(
+                        _compute_retry_delay(None, attempt, self._retry_backoff_seconds)
+                    )
+                    continue
+                return LLMResponse(
+                    success=False,
+                    provider_name=self.name,
+                    model_name=self.model_name,
+                    error_message="LLM provider request failed.",
+                )
 
-        if response.status_code >= 400:
-            return LLMResponse(
-                success=False,
-                provider_name=self.name,
-                model_name=self.model_name,
-                error_message="LLM provider returned an error response.",
-            )
+            if response.status_code >= 400:
+                upstream_status = _extract_safe_upstream_status(response)
+                logger.warning(
+                    "Gemini LLM HTTP error (model=%s, status_code=%d, upstream_status=%s, attempt=%d/%d).",
+                    self.model_name,
+                    response.status_code,
+                    upstream_status or "unknown",
+                    attempt + 1,
+                    self._max_retries + 1,
+                )
+                if (
+                    response.status_code in TRANSIENT_HTTP_STATUS_CODES
+                    and attempt < self._max_retries
+                ):
+                    await asyncio.sleep(
+                        _compute_retry_delay(response, attempt, self._retry_backoff_seconds)
+                    )
+                    continue
+                return LLMResponse(
+                    success=False,
+                    provider_name=self.name,
+                    model_name=self.model_name,
+                    error_message=_classify_gemini_http_error(
+                        "Gemini LLM", self.model_name, response.status_code
+                    ),
+                )
+            break
+
+        assert response is not None
 
         try:
             body = response.json()
             candidates = body.get("candidates") or []
             parts = candidates[0]["content"]["parts"]
             raw_text = parts[0]["text"]
-            parsed = json.loads(raw_text)
+            parsed = json.loads(_strip_json_fences(raw_text))
         except (ValueError, KeyError, IndexError, TypeError):
+            logger.warning(
+                "Gemini LLM returned unparseable payload (model=%s).",
+                self.model_name,
+            )
             return LLMResponse(
                 success=False,
                 provider_name=self.name,
@@ -135,6 +254,8 @@ class GeminiEmbeddingProvider(BaseEmbeddingProvider):
         timeout_seconds: float = 15.0,
         output_dimensionality: int | None = 768,
         transport: httpx.AsyncBaseTransport | None = None,
+        max_retries: int = 2,
+        retry_backoff_seconds: float = 0.6,
     ) -> None:
         super().__init__(
             model_name=model_name,
@@ -143,6 +264,8 @@ class GeminiEmbeddingProvider(BaseEmbeddingProvider):
         )
         self._api_key = api_key.strip()
         self._transport = transport
+        self._max_retries = max(0, max_retries)
+        self._retry_backoff_seconds = max(0.0, retry_backoff_seconds)
 
     async def generate_embedding(
         self,
@@ -177,34 +300,81 @@ class GeminiEmbeddingProvider(BaseEmbeddingProvider):
             "x-goog-api-key": self._api_key,
         }
 
-        try:
-            async with httpx.AsyncClient(
-                timeout=effective_timeout,
-                transport=self._transport,
-            ) as client:
-                response = await client.post(url, json=payload, headers=headers)
-        except httpx.TimeoutException:
-            return EmbeddingResponse(
-                success=False,
-                provider_name=self.name,
-                model_name=self.model_name,
-                error_message="Embedding request timed out.",
-            )
-        except httpx.HTTPError:
-            return EmbeddingResponse(
-                success=False,
-                provider_name=self.name,
-                model_name=self.model_name,
-                error_message="Embedding provider request failed.",
-            )
+        response: httpx.Response | None = None
+        for attempt in range(self._max_retries + 1):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=effective_timeout,
+                    transport=self._transport,
+                ) as client:
+                    response = await client.post(url, json=payload, headers=headers)
+            except httpx.TimeoutException:
+                logger.warning(
+                    "Gemini Embedding request timed out (model=%s, attempt=%d/%d).",
+                    self.model_name,
+                    attempt + 1,
+                    self._max_retries + 1,
+                )
+                if attempt < self._max_retries:
+                    await asyncio.sleep(
+                        _compute_retry_delay(None, attempt, self._retry_backoff_seconds)
+                    )
+                    continue
+                return EmbeddingResponse(
+                    success=False,
+                    provider_name=self.name,
+                    model_name=self.model_name,
+                    error_message="Embedding request timed out.",
+                )
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "Gemini Embedding transport error (model=%s, type=%s, attempt=%d/%d).",
+                    self.model_name,
+                    type(exc).__name__,
+                    attempt + 1,
+                    self._max_retries + 1,
+                )
+                if attempt < self._max_retries:
+                    await asyncio.sleep(
+                        _compute_retry_delay(None, attempt, self._retry_backoff_seconds)
+                    )
+                    continue
+                return EmbeddingResponse(
+                    success=False,
+                    provider_name=self.name,
+                    model_name=self.model_name,
+                    error_message="Embedding provider request failed.",
+                )
 
-        if response.status_code >= 400:
-            return EmbeddingResponse(
-                success=False,
-                provider_name=self.name,
-                model_name=self.model_name,
-                error_message="Embedding provider returned an error response.",
-            )
+            if response.status_code >= 400:
+                upstream_status = _extract_safe_upstream_status(response)
+                logger.warning(
+                    "Gemini Embedding HTTP error (model=%s, status_code=%d, upstream_status=%s, attempt=%d/%d).",
+                    self.model_name,
+                    response.status_code,
+                    upstream_status or "unknown",
+                    attempt + 1,
+                    self._max_retries + 1,
+                )
+                if (
+                    response.status_code in TRANSIENT_HTTP_STATUS_CODES
+                    and attempt < self._max_retries
+                ):
+                    await asyncio.sleep(
+                        _compute_retry_delay(response, attempt, self._retry_backoff_seconds)
+                    )
+                    continue
+                return EmbeddingResponse(
+                    success=False,
+                    provider_name=self.name,
+                    model_name=self.model_name,
+                    error_message=_classify_gemini_http_error(
+                        "Gemini Embedding", self.model_name, response.status_code
+                    ),
+                )
+            break
+
+        assert response is not None
 
         try:
             body = response.json()

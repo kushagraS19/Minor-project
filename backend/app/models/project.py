@@ -140,3 +140,9 @@ class Project(Base):
         passive_deletes=True,
         overlaps="delay_assessment,delay_explanations",
     )
+    chat_conversations = relationship(
+        "ProjectChatConversation",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

@@ -1,4 +1,5 @@
 import { AnalysisWorkspace } from '../components/analysis/AnalysisWorkspace';
+import { AssistantWorkspace } from '../components/assistant/AssistantWorkspace';
 import { ProjectManagerDashboard } from '../components/dashboard/ProjectManagerDashboard';
 import { DelaysWorkspace } from '../components/delays/DelaysWorkspace';
 import { EvidenceWorkspace } from '../components/evidence/EvidenceWorkspace';
@@ -37,4 +38,8 @@ export function DelaysPage() {
 
 export function ReportsPage() {
   return <ReportsWorkspace />;
+}
+
+export function AssistantPage() {
+  return <AssistantWorkspace />;
 }

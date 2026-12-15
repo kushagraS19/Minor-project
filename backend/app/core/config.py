@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     # AI / LLM and Embedding settings (optional; app starts without GEMINI_API_KEY)
     LLM_PROVIDER: str = "gemini"
     GEMINI_API_KEY: SecretStr | None = None
-    LLM_MODEL: str = "gemini-2.5-flash"
+    LLM_MODEL: str = "gemini-3.5-flash-lite"
     EMBEDDING_MODEL: str = "gemini-embedding-001"
     EMBEDDING_DIMENSION: int = Field(default=768, ge=128, le=3072)
     LLM_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0)
