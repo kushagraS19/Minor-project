@@ -322,3 +322,37 @@ export async function fetchEvidenceMediaBlob(projectId, evidenceId, signal) {
   }
   return response.blob();
 }
+
+export async function fetchProjectAnalysisJobs(projectId, evidenceId = null) {
+  const params = new URLSearchParams();
+  if (evidenceId) params.set('evidence_id', String(evidenceId));
+  const query = params.toString();
+  return apiRequest(`/api/projects/${projectId}/analysis-jobs${query ? `?${query}` : ''}`);
+}
+
+export async function requestEvidenceAnalysis(projectId, evidenceId, execute = true) {
+  const params = new URLSearchParams();
+  params.set('execute', execute ? 'true' : 'false');
+  return apiRequest(
+    `/api/projects/${projectId}/evidence/${evidenceId}/analysis?${params.toString()}`,
+    { method: 'POST' }
+  );
+}
+
+export async function fetchProjectAnalysisResults(projectId, filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.activityId) params.set('activity_id', String(filters.activityId));
+  if (filters.evidenceId) params.set('evidence_id', String(filters.evidenceId));
+  if (filters.analysisJobId) params.set('analysis_job_id', String(filters.analysisJobId));
+  const query = params.toString();
+  return apiRequest(`/api/projects/${projectId}/analysis-results${query ? `?${query}` : ''}`);
+}
+
+export async function fetchActivityProgressHistory(projectId, activityId, source = null) {
+  const params = new URLSearchParams();
+  if (source) params.set('source', source);
+  const query = params.toString();
+  return apiRequest(
+    `/api/projects/${projectId}/activities/${activityId}/progress${query ? `?${query}` : ''}`
+  );
+}
