@@ -1,6 +1,7 @@
 import { AnalysisWorkspace } from '../components/analysis/AnalysisWorkspace';
 import { ProjectManagerDashboard } from '../components/dashboard/ProjectManagerDashboard';
 import { EvidenceWorkspace } from '../components/evidence/EvidenceWorkspace';
+import { ProgressWorkspace } from '../components/progress/ProgressWorkspace';
 import { ProjectDetailWorkspace } from '../components/projects/ProjectDetailWorkspace';
 import { ProjectsWorkspace } from '../components/projects/ProjectsWorkspace';
 import { WorkspaceModuleView } from './WorkspaceModuleView';
@@ -26,29 +27,7 @@ export function AnalysisPage() {
 }
 
 export function ProgressPage() {
-  return (
-    <WorkspaceModuleView
-      title="Activity Progress"
-      subtitle="Deterministic component aggregation estimates alongside manager-confirmed progress snapshots."
-      actionLabel="Confirm Progress"
-      filterPlaceholder="Search activity or source authority..."
-      columns={[
-        { key: 'activity', label: 'Activity' },
-        { key: 'source', label: 'Authority Source' },
-        { key: 'progress_percentage', label: 'Progress %', align: 'right' },
-        { key: 'confidence_score', label: 'Confidence', align: 'right' },
-        { key: 'recorded_at', label: 'Recorded At', align: 'right' },
-      ]}
-      emptyTitle="No progress records loaded"
-      emptyDescription="Historical AI estimates and manager confirmations from /progress will populate here."
-      modalTitle="Manual Progress Confirmation (Preview)"
-      modalFields={[
-        { name: 'activity', label: 'Activity', type: 'select', placeholder: 'Select activity' },
-        { name: 'progress_percentage', label: 'Confirmed Progress (%)', type: 'number', placeholder: '0 - 100' },
-        { name: 'notes', label: 'Inspection Notes', placeholder: 'Optional verification notes' },
-      ]}
-    />
-  );
+  return <ProgressWorkspace />;
 }
 
 export function DelaysPage() {

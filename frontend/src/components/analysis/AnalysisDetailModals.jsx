@@ -6,6 +6,7 @@ import {
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import './AnalysisWorkspace.css';
 
 export function formatLabel(raw) {
   if (!raw) return '—';
