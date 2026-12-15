@@ -98,6 +98,7 @@ async def create_ai_progress_record(
     progress_percentage: float,
     remaining_work_estimate: str | None = None,
     confidence_score: float | None = None,
+    notes: str | None = None,
 ) -> ProgressRecord:
     """Create an AI-estimated progress record only from a completed real AI job."""
     job_result = await db.execute(
@@ -135,10 +136,24 @@ async def create_ai_progress_record(
         progress_percentage=progress_percentage,
         remaining_work_estimate=remaining_work_estimate,
         confidence_score=confidence_score,
-        notes=None,
+        notes=notes,
     )
     db.add(record)
-    activity.progress = progress_percentage
+
+    # Preserve manager authority on Activity.progress if a manual confirmation already exists
+    manual_exists = (
+        await db.execute(
+            select(ProgressRecord.id)
+            .where(
+                ProgressRecord.project_id == job.project_id,
+                ProgressRecord.activity_id == job.activity_id,
+                ProgressRecord.source == ProgressSource.MANUAL_CONFIRMATION.value,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if manual_exists is None:
+        activity.progress = progress_percentage
 
     await db.commit()
     await db.refresh(record)
