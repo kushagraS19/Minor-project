@@ -1,7 +1,13 @@
+import { Link } from 'react-router-dom';
+import { useAuthSession } from '../hooks/useAuthSession';
+import { getDefaultRouteForRole } from '../services/apiClient';
 import { ArrowRightIcon } from './ui/Icons';
 import './CallToActionSection.css';
 
 export function CallToActionSection() {
+  const { user, isAuthenticated } = useAuthSession();
+  const workspaceRoute = getDefaultRouteForRole(user?.role);
+
   return (
     <section id="get-started" className="cta-section">
       <div className="container cta-panel">
@@ -20,13 +26,27 @@ export function CallToActionSection() {
         </div>
 
         <div className="cta-panel__actions">
-          <a href="#workspace" className="btn btn-accent">
-            <span>Review Interactive Table</span>
-            <ArrowRightIcon />
-          </a>
-          <a href="#capabilities" className="btn cta-btn-outline">
-            Explore Platform Modules
-          </a>
+          {isAuthenticated ? (
+            <>
+              <Link to={workspaceRoute} className="btn btn-accent">
+                <span>Open Workspace</span>
+                <ArrowRightIcon />
+              </Link>
+              <a href="#workspace" className="btn cta-btn-outline">
+                Review Interactive Table
+              </a>
+            </>
+          ) : (
+            <>
+              <Link to="/register" className="btn btn-accent">
+                <span>Register</span>
+                <ArrowRightIcon />
+              </Link>
+              <Link to="/login" className="btn cta-btn-outline">
+                Log in
+              </Link>
+            </>
+          )}
         </div>
       </div>
     </section>

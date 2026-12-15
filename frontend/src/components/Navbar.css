@@ -90,6 +90,19 @@
   margin-top: 10px;
 }
 
+.navbar__drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.navbar__drawer-actions .btn {
+  flex: 1 1 120px;
+  margin-top: 0;
+}
+
 @media (min-width: 901px) {
   .navbar__inner {
     height: 64px;

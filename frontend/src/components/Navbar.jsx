@@ -1,9 +1,14 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuthSession } from '../hooks/useAuthSession';
+import { getDefaultRouteForRole } from '../services/apiClient';
 import { BrandMark, MenuIcon } from './ui/Icons';
 import './Navbar.css';
 
 export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { user, isAuthenticated, signOut } = useAuthSession();
+  const workspaceRoute = getDefaultRouteForRole(user?.role);
 
   return (
     <header className="navbar">
@@ -24,12 +29,25 @@ export function Navbar() {
         </nav>
 
         <div className="navbar__actions">
-          <a href="#workspace" className="btn btn-ghost">
-            Live Model
-          </a>
-          <a href="#get-started" className="btn btn-primary">
-            Request Workspace
-          </a>
+          {isAuthenticated ? (
+            <>
+              <button type="button" className="btn btn-ghost" onClick={signOut}>
+                Log out
+              </button>
+              <Link to={workspaceRoute} className="btn btn-primary">
+                Open Workspace
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link to="/login" className="btn btn-ghost">
+                Log in
+              </Link>
+              <Link to="/register" className="btn btn-primary">
+                Register
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -55,13 +73,46 @@ export function Navbar() {
             <a href="#roles" onClick={() => setMenuOpen(false)}>
               Project Manager &amp; Site Engineer Roles
             </a>
-            <a
-              href="#get-started"
-              className="btn btn-primary"
-              onClick={() => setMenuOpen(false)}
-            >
-              Request Workspace
-            </a>
+            <div className="navbar__drawer-actions">
+              {isAuthenticated ? (
+                <>
+                  <Link
+                    to={workspaceRoute}
+                    className="btn btn-primary"
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    Open Workspace
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      signOut();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    Log out
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link
+                    to="/login"
+                    className="btn btn-secondary"
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    Log in
+                  </Link>
+                  <Link
+                    to="/register"
+                    className="btn btn-primary"
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    Register
+                  </Link>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

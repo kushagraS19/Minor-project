@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/auth/AuthLayout';
 import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/Input';
 import { PasswordInput } from '../../components/ui/PasswordInput';
-import { loginUser, registerUser } from '../../services/apiClient';
+import { useAuthSession } from '../../hooks/useAuthSession';
+import { getDefaultRouteForRole, loginUser, registerUser } from '../../services/apiClient';
 import {
   validateConfirmPassword,
   validateEmail,
@@ -28,6 +29,7 @@ const ROLE_OPTIONS = [
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const { user, isAuthenticated, loadingUser } = useAuthSession();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('project_manager');
@@ -36,6 +38,10 @@ export function RegisterPage() {
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  if (!loadingUser && isAuthenticated) {
+    return <Navigate to={getDefaultRouteForRole(user?.role)} replace />;
+  }
 
   function clearFieldError(field) {
     setSubmitError('');
@@ -94,7 +100,7 @@ export function RegisterPage() {
         password,
         rememberMe: true,
       });
-      navigate(role === 'site_engineer' ? '/app/evidence' : '/app/projects');
+      navigate(getDefaultRouteForRole(role), { replace: true });
     } catch (error) {
       setSubmitError(error.message || 'Account registration failed. Please check your details.');
     } finally {
