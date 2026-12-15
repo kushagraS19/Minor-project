@@ -3,6 +3,8 @@ const USER_KEY = 'sitesight_session_user';
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 const sessionListeners = new Set();
+let lastSessionNotice = '';
+let pendingUserValidation = null;
 
 export class ApiError extends Error {
   constructor(message, { status = 0, detail = null, isNetworkError = false } = {}) {
@@ -14,14 +16,19 @@ export class ApiError extends Error {
   }
 }
 
-function getStorageArea() {
-  if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(TOKEN_KEY)
-    ? window.localStorage
-    : window.sessionStorage;
+export function getDefaultRouteForRole(role) {
+  return role === 'site_engineer' ? '/app/projects' : '/app';
 }
 
-export function getAccessToken() {
+function removeStoredAuthKeys() {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(TOKEN_KEY);
+  window.localStorage.removeItem(USER_KEY);
+  window.sessionStorage.removeItem(TOKEN_KEY);
+  window.sessionStorage.removeItem(USER_KEY);
+}
+
+function readRawAccessToken() {
   if (typeof window === 'undefined') return null;
   return (
     window.localStorage.getItem(TOKEN_KEY) ||
@@ -30,8 +37,50 @@ export function getAccessToken() {
   );
 }
 
+export function parseJwtPayload(token) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const json = atob(padded);
+    const parsed = JSON.parse(json);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isJwtTokenUsable(token) {
+  const payload = parseJwtPayload(token);
+  if (!payload || !payload.sub || typeof payload.exp !== 'number') {
+    return false;
+  }
+  return payload.exp * 1000 > Date.now();
+}
+
+function getStorageArea() {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(TOKEN_KEY)
+    ? window.localStorage
+    : window.sessionStorage;
+}
+
+export function getAccessToken() {
+  const token = readRawAccessToken();
+  if (!token) return null;
+  if (!isJwtTokenUsable(token)) {
+    removeStoredAuthKeys();
+    lastSessionNotice = 'Your session has expired. Please log in again.';
+    return null;
+  }
+  return token;
+}
+
 export function getStoredUser() {
   if (typeof window === 'undefined') return null;
+  if (!getAccessToken()) return null;
   const raw =
     window.localStorage.getItem(USER_KEY) ||
     window.sessionStorage.getItem(USER_KEY);
@@ -43,12 +92,19 @@ export function getStoredUser() {
   }
 }
 
+export function getSessionNotice() {
+  return lastSessionNotice;
+}
+
+export function clearSessionNotice() {
+  lastSessionNotice = '';
+  notifySessionChange();
+}
+
 export function setAuthSession(token, user, { rememberMe = true } = {}) {
   if (typeof window === 'undefined') return;
-  window.localStorage.removeItem(TOKEN_KEY);
-  window.localStorage.removeItem(USER_KEY);
-  window.sessionStorage.removeItem(TOKEN_KEY);
-  window.sessionStorage.removeItem(USER_KEY);
+  removeStoredAuthKeys();
+  lastSessionNotice = '';
 
   const storage = rememberMe ? window.localStorage : window.sessionStorage;
   storage.setItem(TOKEN_KEY, token);
@@ -60,6 +116,7 @@ export function setAuthSession(token, user, { rememberMe = true } = {}) {
 
 export function updateStoredUser(user) {
   if (typeof window === 'undefined') return;
+  if (!readRawAccessToken()) return;
   const storage = getStorageArea() || window.localStorage;
   if (user) {
     storage.setItem(USER_KEY, JSON.stringify(user));
@@ -67,12 +124,11 @@ export function updateStoredUser(user) {
   notifySessionChange();
 }
 
-export function clearAuthSession() {
+export function clearAuthSession(notice = '') {
   if (typeof window === 'undefined') return;
-  window.localStorage.removeItem(TOKEN_KEY);
-  window.localStorage.removeItem(USER_KEY);
-  window.sessionStorage.removeItem(TOKEN_KEY);
-  window.sessionStorage.removeItem(USER_KEY);
+  pendingUserValidation = null;
+  removeStoredAuthKeys();
+  lastSessionNotice = typeof notice === 'string' ? notice : '';
   notifySessionChange();
 }
 
@@ -85,8 +141,17 @@ function notifySessionChange() {
   const snapshot = {
     token: getAccessToken(),
     user: getStoredUser(),
+    sessionNotice: lastSessionNotice,
   };
   sessionListeners.forEach((listener) => listener(snapshot));
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === null || event.key === TOKEN_KEY || event.key === USER_KEY) {
+      notifySessionChange();
+    }
+  });
 }
 
 function extractErrorMessage(payload, fallback) {
@@ -143,7 +208,7 @@ export async function apiRequest(path, options = {}) {
 
   if (!response.ok) {
     if (response.status === 401 && auth && token) {
-      clearAuthSession();
+      clearAuthSession('Your session has expired or is invalid. Please log in again.');
     }
     const message = extractErrorMessage(
       payload,
@@ -159,9 +224,18 @@ export async function apiRequest(path, options = {}) {
 }
 
 export async function fetchCurrentUser() {
-  const user = await apiRequest('/api/auth/me');
-  updateStoredUser(user);
-  return user;
+  if (pendingUserValidation) {
+    return pendingUserValidation;
+  }
+  pendingUserValidation = apiRequest('/api/auth/me')
+    .then((user) => {
+      updateStoredUser(user);
+      return user;
+    })
+    .finally(() => {
+      pendingUserValidation = null;
+    });
+  return pendingUserValidation;
 }
 
 export async function loginUser({ email, password, rememberMe = true }) {
@@ -314,7 +388,7 @@ export async function fetchEvidenceMediaBlob(projectId, evidenceId, signal) {
   }
   if (!response.ok) {
     if (response.status === 401 && token) {
-      clearAuthSession();
+      clearAuthSession('Your session has expired or is invalid. Please log in again.');
     }
     throw new ApiError(`Failed to load media (${response.status}).`, {
       status: response.status,

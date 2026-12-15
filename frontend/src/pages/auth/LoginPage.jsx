@@ -1,15 +1,18 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/auth/AuthLayout';
 import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/Input';
 import { PasswordInput } from '../../components/ui/PasswordInput';
-import { loginUser } from '../../services/apiClient';
+import { useAuthSession } from '../../hooks/useAuthSession';
+import { getDefaultRouteForRole, loginUser } from '../../services/apiClient';
 import { validateEmail, validatePassword } from '../../utils/authValidation';
 import './AuthPages.css';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { user, isAuthenticated, loadingUser, sessionNotice, clearSessionNotice } = useAuthSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
@@ -17,8 +20,13 @@ export function LoginPage() {
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  if (!loadingUser && isAuthenticated) {
+    return <Navigate to={getDefaultRouteForRole(user?.role)} replace />;
+  }
+
   function clearFieldError(field) {
     setSubmitError('');
+    if (sessionNotice) clearSessionNotice();
     setErrors((prev) => {
       if (!prev[field]) return prev;
       const next = { ...prev };
@@ -38,22 +46,30 @@ export function LoginPage() {
 
     setErrors(nextErrors);
     setSubmitError('');
+    if (sessionNotice) clearSessionNotice();
     if (Object.keys(nextErrors).length > 0) {
       return;
     }
 
     setSubmitting(true);
     try {
-      const { user } = await loginUser({
+      const { user: loggedInUser } = await loginUser({
         email: email.trim(),
         password,
         rememberMe,
       });
-      if (user?.role === 'site_engineer') {
-        navigate('/app/evidence');
-      } else {
-        navigate('/app/projects');
-      }
+      const requestedFrom = location.state?.from?.pathname;
+      const fallbackRoute = getDefaultRouteForRole(loggedInUser?.role);
+      const isValidEngineerRoute =
+        requestedFrom &&
+        (requestedFrom.startsWith('/app/projects') || requestedFrom.startsWith('/app/evidence'));
+      const destination =
+        requestedFrom &&
+        requestedFrom.startsWith('/app') &&
+        (loggedInUser?.role === 'project_manager' || isValidEngineerRoute)
+          ? requestedFrom
+          : fallbackRoute;
+      navigate(destination, { replace: true });
     } catch (error) {
       setSubmitError(error.message || 'Sign in failed. Verify your email and password.');
     } finally {
@@ -126,6 +142,13 @@ export function LoginPage() {
           <div className="auth-notice auth-notice--error" role="alert">
             <strong>Authentication failed</strong>
             <span>{submitError}</span>
+          </div>
+        )}
+
+        {!submitError && sessionNotice && (
+          <div className="auth-notice auth-notice--error" role="status">
+            <strong>Session notice</strong>
+            <span>{sessionNotice}</span>
           </div>
         )}
       </form>
