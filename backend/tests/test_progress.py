@@ -329,3 +329,149 @@ def test_ai_progress_blocked_for_placeholder_and_incomplete_jobs(tmp_path, monke
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_latest_progress_prefers_manual_confirmation_and_falls_back_to_ai(
+    tmp_path, monkeypatch
+):
+    """Verify GET .../progress/latest returns latest manual confirmation or falls back to latest AI estimate."""
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    suffix = _unique_suffix()
+    pm = f"pm_lp_{suffix}"
+    other_pm = f"pm2_lp_{suffix}"
+    eng = f"eng_lp_{suffix}"
+    unassigned_eng = f"ueng_lp_{suffix}"
+
+    async def run():
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                _, pm_token = await _register_and_login(client, pm, "project_manager")
+                _, other_pm_token = await _register_and_login(
+                    client, other_pm, "project_manager"
+                )
+                eng_id, eng_token = await _register_and_login(client, eng, "site_engineer")
+                _, un_token = await _register_and_login(
+                    client, unassigned_eng, "site_engineer"
+                )
+
+                project_id, activity_id, evidence_id = await _setup_project_activity_and_evidence(
+                    client, pm_token, eng_id, eng_token
+                )
+                other_project_resp = await client.post(
+                    "/api/projects",
+                    headers={"Authorization": f"Bearer {other_pm_token}"},
+                    json={
+                        "name": f"Other LP Site {suffix}",
+                        "planned_start_date": "2026-01-01",
+                        "planned_end_date": "2026-12-31",
+                    },
+                )
+                assert other_project_resp.status_code == 201
+                other_project_id = other_project_resp.json()["id"]
+
+                # Empty activity -> 404
+                assert (
+                    await client.get(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                        headers={"Authorization": f"Bearer {pm_token}"},
+                    )
+                ).status_code == 404
+
+                # Case 1: Only AI estimates exist -> returns the latest AI estimate
+                async with AsyncSessionLocal() as session:
+                    ai_job_1 = AnalysisJob(
+                        evidence_id=evidence_id,
+                        project_id=project_id,
+                        activity_id=activity_id,
+                        requested_by_id=eng_id,
+                        status="completed",
+                        provider_name="gemini-vision",
+                    )
+                    ai_job_2 = AnalysisJob(
+                        evidence_id=evidence_id,
+                        project_id=project_id,
+                        activity_id=activity_id,
+                        requested_by_id=eng_id,
+                        status="completed",
+                        provider_name="gemini-vision",
+                    )
+                    session.add_all([ai_job_1, ai_job_2])
+                    await session.commit()
+                    await session.refresh(ai_job_1)
+                    await session.refresh(ai_job_2)
+
+                    await create_ai_progress_record(
+                        session, ai_job_1.id, 32.0, confidence_score=0.75, notes="AI v1"
+                    )
+                    ai_rec_2 = await create_ai_progress_record(
+                        session, ai_job_2.id, 48.0, confidence_score=0.82, notes="AI v2"
+                    )
+                    ai_rec_2_id = ai_rec_2.id
+
+                for token in (pm_token, eng_token):
+                    latest_ai = await client.get(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                    assert latest_ai.status_code == 200
+                    data = latest_ai.json()
+                    assert data["id"] == ai_rec_2_id
+                    assert data["source"] == "ai_estimate"
+                    assert data["progress_percentage"] == 48.0
+
+                # Case 2: Manager confirmation exists + newer AI estimate arrives -> latest stays manual_confirmation
+                confirm_resp = await client.post(
+                    f"/api/projects/{project_id}/activities/{activity_id}/progress/confirm",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={"progress_percentage": 40.0, "notes": "Manager verified 40%"},
+                )
+                assert confirm_resp.status_code == 201
+                manual_id = confirm_resp.json()["id"]
+
+                async with AsyncSessionLocal() as session:
+                    ai_job_3 = AnalysisJob(
+                        evidence_id=evidence_id,
+                        project_id=project_id,
+                        activity_id=activity_id,
+                        requested_by_id=eng_id,
+                        status="completed",
+                        provider_name="gemini-vision",
+                    )
+                    session.add(ai_job_3)
+                    await session.commit()
+                    await session.refresh(ai_job_3)
+
+                    await create_ai_progress_record(
+                        session, ai_job_3.id, 78.0, confidence_score=0.90, notes="Newer AI v3"
+                    )
+
+                for token in (pm_token, eng_token):
+                    latest_manual = await client.get(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                    assert latest_manual.status_code == 200
+                    manual_data = latest_manual.json()
+                    assert manual_data["id"] == manual_id
+                    assert manual_data["source"] == "manual_confirmation"
+                    assert manual_data["progress_percentage"] == 40.0
+
+                # Preserves existing authorization and cross-project isolation
+                assert (
+                    await client.get(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                        headers={"Authorization": f"Bearer {un_token}"},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/api/projects/{other_project_id}/activities/{activity_id}/progress/latest",
+                        headers={"Authorization": f"Bearer {other_pm_token}"},
+                    )
+                ).status_code == 404
+        finally:
+            await _cleanup_users(pm, other_pm, eng, unassigned_eng)
+            await engine.dispose()
+
+    asyncio.run(run())
