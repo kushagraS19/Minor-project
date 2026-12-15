@@ -488,3 +488,36 @@ export async function generateDelayExplanation(
     }
   );
 }
+
+export async function fetchProjectChatConversations(projectId) {
+  return apiRequest(`/api/projects/${projectId}/chat/conversations`);
+}
+
+export async function createProjectChatConversation(projectId, title = null) {
+  return apiRequest(`/api/projects/${projectId}/chat/conversations`, {
+    method: 'POST',
+    body: title ? { title } : {},
+  });
+}
+
+export async function fetchProjectChatConversation(projectId, conversationId) {
+  return apiRequest(`/api/projects/${projectId}/chat/conversations/${conversationId}`);
+}
+
+export async function sendProjectChatMessage(
+  projectId,
+  conversationId,
+  { message, activityId = null, topK = 8 }
+) {
+  const body = { message, top_k: topK };
+  if (activityId) {
+    body.activity_id = Number(activityId);
+  }
+  return apiRequest(
+    `/api/projects/${projectId}/chat/conversations/${conversationId}/messages`,
+    {
+      method: 'POST',
+      body,
+    }
+  );
+}

@@ -22,7 +22,7 @@ def test_ai_configuration_loading_and_secret_masking():
     )
     assert cfg.LLM_PROVIDER == "gemini"
     assert cfg.GEMINI_API_KEY is None
-    assert cfg.LLM_MODEL == "gemini-2.5-flash"
+    assert cfg.LLM_MODEL == "gemini-3.5-flash-lite"
     assert cfg.EMBEDDING_MODEL == "gemini-embedding-001"
     assert cfg.LLM_TIMEOUT_SECONDS == 15.0
 
@@ -160,7 +160,7 @@ def test_gemini_llm_and_embedding_response_validation():
         llm_res = await llm.generate_structured("system prompt", "user prompt")
         assert llm_res.success is True
         assert llm_res.provider_name == "gemini"
-        assert llm_res.model_name == "gemini-2.5-flash"
+        assert llm_res.model_name == "gemini-3.5-flash-lite"
         assert llm_res.data == {
             "summary": "Activity is 2 days behind schedule.",
             "factors": ["Progress is 40% vs 50% expected."],
@@ -240,7 +240,7 @@ def test_gemini_timeout_and_error_handling_never_leaks_secrets():
         )
         e_res = await err_llm.generate_structured("sys", "user")
         assert e_res.success is False
-        assert e_res.error_message == "LLM provider returned an error response."
+        assert "authentication failed (HTTP 401)" in e_res.error_message
         assert secret_key not in e_res.error_message
 
         timeout_emb = GeminiEmbeddingProvider(
@@ -258,7 +258,7 @@ def test_gemini_timeout_and_error_handling_never_leaks_secrets():
         )
         ee_res = await err_emb.generate_embedding("test text")
         assert ee_res.success is False
-        assert ee_res.error_message == "Embedding provider returned an error response."
+        assert "authentication failed (HTTP 401)" in ee_res.error_message
         assert secret_key not in ee_res.error_message
 
     asyncio.run(run())

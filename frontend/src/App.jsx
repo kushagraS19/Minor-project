@@ -8,6 +8,7 @@ import { LoginPage } from './pages/auth/LoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
 import {
   AnalysisPage,
+  AssistantPage,
   DelaysPage,
   EvidencePage,
   OverviewPage,
@@ -74,6 +75,14 @@ export function App() {
             element={
               <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
                 <ReportsPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route
+            path="assistant"
+            element={
+              <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
+                <AssistantPage />
               </RoleRouteGuard>
             }
           />

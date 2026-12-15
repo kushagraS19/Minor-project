@@ -10,6 +10,7 @@ from app.models.progress_record import ProgressRecord
 from app.models.progress_update import ProgressUpdate
 from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
+from app.models.project_chat import ProjectChatConversation, ProjectChatMessage
 from app.models.rag_document import RagDocument
 from app.models.user import User
 
@@ -22,6 +23,8 @@ __all__ = [
     "ProgressRecord",
     "ProgressUpdate",
     "ProjectAssignment",
+    "ProjectChatConversation",
+    "ProjectChatMessage",
     "AnalysisJob",
     "AnalysisResult",
     "DelayAssessment",

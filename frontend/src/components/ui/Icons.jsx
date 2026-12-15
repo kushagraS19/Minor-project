@@ -207,6 +207,20 @@ export function NavReportsIcon({ size = 16 }) {
   );
 }
 
+export function NavAssistantIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 3.5H13.5V10.8H7.2L4.2 13.3V10.8H2.5V3.5Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path d="M5.5 6.8H10.5M5.5 8.8H8.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function EyeIcon({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">

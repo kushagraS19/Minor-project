@@ -1,5 +1,6 @@
 import {
   NavAnalysisIcon,
+  NavAssistantIcon,
   NavDelaysIcon,
   NavEvidenceIcon,
   NavOverviewIcon,
@@ -71,6 +72,15 @@ export const APP_NAV_ITEMS = [
     icon: NavReportsIcon,
     roles: ['project_manager'],
     description: 'Consolidated project summaries and exportable audit snapshots.',
+  },
+  {
+    path: '/app/assistant',
+    label: 'Project Assistant',
+    shortLabel: 'Assistant',
+    end: false,
+    icon: NavAssistantIcon,
+    roles: ['project_manager'],
+    description: 'RAG-grounded Q&A over schedules, evidence, analysis, and delays.',
   },
 ];
 
