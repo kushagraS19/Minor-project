@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.activity import Activity
 from app.models.analysis_job import AnalysisJob
+from app.models.analysis_result import AnalysisResult
 from app.models.delay_assessment import DelayAssessment
 from app.models.evidence import Evidence
 from app.models.milestone import Milestone
@@ -20,6 +21,7 @@ SOURCE_TYPE_MILESTONE = "milestone"
 SOURCE_TYPE_PROGRESS_RECORD = "progress_record"
 SOURCE_TYPE_EVIDENCE = "evidence"
 SOURCE_TYPE_ANALYSIS_JOB = "analysis_job"
+SOURCE_TYPE_ANALYSIS_RESULT = "analysis_result"
 SOURCE_TYPE_DELAY_ASSESSMENT = "delay_assessment"
 
 
@@ -268,6 +270,81 @@ def format_analysis_job_document(
     )
 
 
+def format_analysis_result_document(
+    result: AnalysisResult,
+    project_name: str | None = None,
+    activity_name: str | None = None,
+) -> FormattedRagDocument:
+    """Format structured vision/AI analysis text observations (never raw media bytes)."""
+    payload = result.result if isinstance(result.result, dict) else {}
+    observed_stage = _format_value(payload.get("observed_stage"))
+    scene_description = _format_untrusted_text(payload.get("scene_description"))
+    cannot_assess = _format_untrusted_text(payload.get("cannot_assess_reason"))
+
+    components = payload.get("components")
+    component_lines: list[str] = []
+    if isinstance(components, list) and components:
+        for item in components:
+            if not isinstance(item, dict):
+                continue
+            comp_type = _format_value(item.get("component_type"))
+            assessable = _format_value(item.get("assessable"))
+            obs_text = _format_untrusted_text(item.get("visual_observation"))
+            comp_conf = _format_value(item.get("confidence"))
+            component_lines.append(
+                f"  * {comp_type} (assessable={assessable}, confidence={comp_conf}): {obs_text}"
+            )
+    if not component_lines:
+        component_lines.append("  * None recorded")
+
+    limitations = payload.get("visibility_limitations")
+    limitations_text = (
+        "; ".join(_format_untrusted_text(str(item)) for item in limitations if item)
+        if isinstance(limitations, list) and limitations
+        else "None reported"
+    )
+    missing_items = payload.get("missing_visual_evidence")
+    missing_text = (
+        "; ".join(_format_untrusted_text(str(item)) for item in missing_items if item)
+        if isinstance(missing_items, list) and missing_items
+        else "None reported"
+    )
+    confidence_text = (
+        f"{result.confidence:.3f}" if result.confidence is not None else "Not provided"
+    )
+
+    lines = [
+        "Document Type: Vision Analysis Observation",
+        *_format_context_header(
+            project_id=result.project_id,
+            project_name=project_name,
+            activity_id=result.activity_id,
+            activity_name=activity_name,
+        ),
+        f"Analysis Result ID: {result.id}",
+        f"Analysis Type: {result.analysis_type}",
+        f"Linked Analysis Job ID: {_format_value(payload.get('analysis_job_id'))}",
+        f"Linked Evidence ID: {_format_value(payload.get('evidence_id'))}",
+        f"Model Version: {_format_value(result.model_version)}",
+        f"Observed Stage: {observed_stage}",
+        f"Overall Confidence: {confidence_text}",
+        f"Scene Description (untrusted text): {scene_description}",
+        f"Cannot Assess Reason (untrusted text): {cannot_assess}",
+        "Component Observations:",
+        *component_lines,
+        f"Visibility Limitations (untrusted text): {limitations_text}",
+        f"Missing Visual Evidence (untrusted text): {missing_text}",
+        f"Created At: {_format_value(result.created_at)}",
+    ]
+    return FormattedRagDocument(
+        project_id=result.project_id,
+        activity_id=result.activity_id,
+        source_type=SOURCE_TYPE_ANALYSIS_RESULT,
+        source_id=result.id,
+        content="\n".join(lines),
+    )
+
+
 def format_delay_assessment_document(
     assessment: DelayAssessment,
     project_name: str | None = None,
@@ -376,6 +453,24 @@ async def build_project_rag_documents(
                 job,
                 project_name=project.name,
                 activity_name=activity_names.get(job.activity_id),
+            )
+        )
+
+    analysis_results = (
+        await db.execute(
+            select(AnalysisResult)
+            .where(AnalysisResult.project_id == project_id)
+            .order_by(AnalysisResult.id.asc())
+        )
+    ).scalars().all()
+    for res in analysis_results:
+        documents.append(
+            format_analysis_result_document(
+                res,
+                project_name=project.name,
+                activity_name=activity_names.get(res.activity_id)
+                if res.activity_id is not None
+                else None,
             )
         )
 
