@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useAuthSession } from '../../hooks/useAuthSession';
 import {
   fetchProjectActivities,
-  fetchProjectEvidence,
   fetchProjectsForUser,
   uploadGeofencedEvidence,
 } from '../../services/apiClient';
@@ -12,6 +11,7 @@ import { Button } from '../ui/Button';
 import { CheckShieldIcon, PinIcon } from '../ui/Icons';
 import { SelectInput } from '../ui/Input';
 import { Panel, PanelBody, PanelHeader } from '../ui/Panel';
+import { EvidenceGallerySection } from './EvidenceGallerySection';
 import './EvidenceWorkspace.css';
 
 function formatTimestamp(isoString) {
@@ -55,8 +55,7 @@ export function EvidenceWorkspace() {
   );
   const [activities, setActivities] = useState([]);
   const [selectedActivityId, setSelectedActivityId] = useState('');
-  const [evidenceItems, setEvidenceItems] = useState([]);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [galleryRefreshKey, setGalleryRefreshKey] = useState(0);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
 
@@ -129,19 +128,13 @@ export function EvidenceWorkspace() {
   }, [loadProjects]);
 
   const loadProjectDetails = useCallback(async () => {
-    if (!isAuthenticated || !selectedProjectId) {
+    if (!isAuthenticated || !selectedProjectId || !isEngineer) {
       setActivities([]);
-      setEvidenceItems([]);
       return;
     }
     setWorkspaceError('');
     try {
-      const [actList, evList] = await Promise.all([
-        fetchProjectActivities(selectedProjectId),
-        fetchProjectEvidence(selectedProjectId, {
-          locationVerificationStatus: statusFilter || undefined,
-        }),
-      ]);
+      const actList = await fetchProjectActivities(selectedProjectId);
       const nextActivities = Array.isArray(actList) ? actList : [];
       setActivities(nextActivities);
       setSelectedActivityId((prev) => {
@@ -150,11 +143,10 @@ export function EvidenceWorkspace() {
         }
         return nextActivities.length > 0 ? String(nextActivities[0].id) : '';
       });
-      setEvidenceItems(Array.isArray(evList) ? evList : []);
     } catch (error) {
-      setWorkspaceError(error.message || 'Unable to load project activities or evidence.');
+      setWorkspaceError(error.message || 'Unable to load project activities.');
     }
-  }, [isAuthenticated, selectedProjectId, statusFilter]);
+  }, [isAuthenticated, selectedProjectId, isEngineer]);
 
   useEffect(() => {
     loadProjectDetails();
@@ -335,6 +327,7 @@ export function EvidenceWorkspace() {
       }
       if (cameraInputRef.current) cameraInputRef.current.value = '';
       if (fileInputRef.current) fileInputRef.current.value = '';
+      setGalleryRefreshKey((k) => k + 1);
       await loadProjectDetails();
     } catch (error) {
       const detail = error.detail && typeof error.detail === 'object' ? error.detail : null;
@@ -401,53 +394,54 @@ export function EvidenceWorkspace() {
 
   return (
     <div className="evidence-workspace">
-      <Panel>
-        <PanelHeader
-          title="Geofenced Evidence Submission"
-          subtitle={
-            isEngineer
-              ? 'Select an assigned project and activity, capture site media, and verify location inside the project geofence.'
-              : 'Inspect location verification audit results across your owned construction sites.'
-          }
-          actions={
-            <Badge tone="on_track">
-              {isEngineer ? 'Site Engineer' : 'Manager Audit View'}
-            </Badge>
-          }
-        />
+      {workspaceError && !isEngineer && (
+        <div className="evidence-alert evidence-alert--delayed" role="alert">
+          <span>{workspaceError}</span>
+          <Button variant="secondary" size="sm" onClick={loadProjects}>
+            Retry
+          </Button>
+        </div>
+      )}
 
-        <PanelBody>
-          {workspaceError && (
-            <div className="evidence-alert evidence-alert--delayed" role="alert">
-              <span>{workspaceError}</span>
-              <Button variant="secondary" size="sm" onClick={loadProjects}>
-                Retry
-              </Button>
-            </div>
-          )}
+      {isEngineer && (
+        <Panel>
+          <PanelHeader
+            title="Geofenced Evidence Submission"
+            subtitle="Select an assigned project and activity, capture site media, and verify location inside the project geofence."
+            actions={<Badge tone="on_track">Site Engineer</Badge>}
+          />
 
-          <div className="evidence-selectors">
-            <SelectInput
-              label={isEngineer ? 'Assigned Project' : 'Project'}
-              value={selectedProjectId}
-              disabled={loadingWorkspace || projects.length === 0}
-              onChange={(event) => {
-                setSelectedProjectId(event.target.value);
-                setSubmissionOutcome(null);
-              }}
-            >
-              {projects.length === 0 ? (
-                <option value="">No projects available</option>
-              ) : (
-                projects.map((proj) => (
-                  <option key={proj.id} value={proj.id}>
-                    {proj.name}
-                  </option>
-                ))
-              )}
-            </SelectInput>
+          <PanelBody>
+            {workspaceError && (
+              <div className="evidence-alert evidence-alert--delayed" role="alert">
+                <span>{workspaceError}</span>
+                <Button variant="secondary" size="sm" onClick={loadProjects}>
+                  Retry
+                </Button>
+              </div>
+            )}
 
-            {isEngineer && (
+            <div className="evidence-selectors">
+              <SelectInput
+                label="Assigned Project"
+                value={selectedProjectId}
+                disabled={loadingWorkspace || projects.length === 0}
+                onChange={(event) => {
+                  setSelectedProjectId(event.target.value);
+                  setSubmissionOutcome(null);
+                }}
+              >
+                {projects.length === 0 ? (
+                  <option value="">No assigned projects available</option>
+                ) : (
+                  projects.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.name}
+                    </option>
+                  ))
+                )}
+              </SelectInput>
+
               <SelectInput
                 label="Construction Activity"
                 value={selectedActivityId}
@@ -467,43 +461,35 @@ export function EvidenceWorkspace() {
                   ))
                 )}
               </SelectInput>
+            </div>
+
+            {selectedProject && (
+              <div className="evidence-site-summary">
+                <div>
+                  <span className="evidence-site-summary__label">Site Location</span>
+                  <span className="evidence-site-summary__val">
+                    {selectedProject.location || 'Address not specified'}
+                  </span>
+                </div>
+                <div>
+                  <span className="evidence-site-summary__label">Configured Geofence</span>
+                  <span className="evidence-site-summary__val mono">
+                    {siteConfigured
+                      ? `${selectedProject.geofence_radius_meters} m radius`
+                      : 'Not configured'}
+                  </span>
+                </div>
+              </div>
             )}
-          </div>
 
-          {selectedProject && (
-            <div className="evidence-site-summary">
-              <div>
-                <span className="evidence-site-summary__label">Site Location</span>
-                <span className="evidence-site-summary__val">
-                  {selectedProject.location || 'Address not specified'}
+            {selectedProject && !siteConfigured && (
+              <div className="evidence-alert evidence-alert--at_risk" role="status">
+                <span>
+                  Project site location is not yet configured. A Project Manager must drop the site
+                  pin and set the geofence before uploads can be verified.
                 </span>
               </div>
-              <div>
-                <span className="evidence-site-summary__label">Configured Geofence</span>
-                <span className="evidence-site-summary__val mono">
-                  {siteConfigured
-                    ? `${selectedProject.geofence_radius_meters} m radius`
-                    : 'Not configured'}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {selectedProject && !siteConfigured && (
-            <div className="evidence-alert evidence-alert--at_risk" role="status">
-              <span>
-                Project site location is not yet configured. A Project Manager must drop the site
-                pin and set the geofence before uploads can be verified.
-              </span>
-              {!isEngineer && (
-                <Link to="/app/projects">
-                  <Button variant="secondary" size="sm">
-                    Configure Site
-                  </Button>
-                </Link>
-              )}
-            </div>
-          )}
+            )}
 
           {isEngineer && (
             <form className="evidence-upload-form" onSubmit={handleSubmitEvidence}>
@@ -717,85 +703,15 @@ export function EvidenceWorkspace() {
               )}
             </div>
           )}
-        </PanelBody>
-      </Panel>
+          </PanelBody>
+        </Panel>
+      )}
 
-      <Panel>
-        <PanelHeader
-          title="Verification Audit Log"
-          subtitle="Accepted evidence submissions preserved with coordinates, GPS accuracy, and verification timestamps."
-          actions={
-            <select
-              aria-label="Filter by verification status"
-              className="evidence-filter-select"
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
-            >
-              <option value="">All statuses</option>
-              <option value="verified">Verified</option>
-              <option value="rejected">Rejected</option>
-              <option value="unverified">Unverified</option>
-            </select>
-          }
-        />
-
-        <PanelBody>
-          {evidenceItems.length === 0 ? (
-            <p className="evidence-empty">
-              No verified evidence submissions recorded for this project yet.
-            </p>
-          ) : (
-            <div className="evidence-audit-list">
-              {evidenceItems.map((item) => (
-                <article key={item.id} className="evidence-audit-card">
-                  <div className="evidence-audit-card__top">
-                    <div>
-                      <strong className="evidence-audit-card__name">
-                        {item.original_filename}
-                      </strong>
-                      <span className="evidence-audit-card__sub">
-                        {activityNameMap[item.activity_id] || `Activity #${item.activity_id}`} ·{' '}
-                        {item.media_type}
-                      </span>
-                    </div>
-                    <Badge tone={verificationTone(item.location_verification_status)}>
-                      {verificationLabel(item.location_verification_status)}
-                    </Badge>
-                  </div>
-
-                  <div className="evidence-audit-card__grid mono">
-                    <div>
-                      <span className="evidence-site-summary__label">Coordinates</span>
-                      <span>
-                        {item.latitude !== null && item.longitude !== null
-                          ? `${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`
-                          : 'N/A'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="evidence-site-summary__label">Distance / Accuracy</span>
-                      <span>
-                        {item.distance_meters !== null ? `${item.distance_meters} m` : '—'} ·{' '}
-                        {item.gps_accuracy_meters !== null
-                          ? `±${item.gps_accuracy_meters} m`
-                          : '±—'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="evidence-site-summary__label">Captured</span>
-                      <span>{formatTimestamp(item.captured_at)}</span>
-                    </div>
-                    <div>
-                      <span className="evidence-site-summary__label">Verified At</span>
-                      <span>{formatTimestamp(item.verified_at)}</span>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </PanelBody>
-      </Panel>
+      <EvidenceGallerySection
+        projects={projects}
+        user={user}
+        refreshTrigger={galleryRefreshKey}
+      />
     </div>
   );
 }

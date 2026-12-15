@@ -291,3 +291,34 @@ export async function uploadGeofencedEvidence(projectId, formData) {
     body: formData,
   });
 }
+
+export async function fetchEvidenceDetail(projectId, evidenceId) {
+  return apiRequest(`/api/projects/${projectId}/evidence/${evidenceId}`);
+}
+
+export async function fetchEvidenceMediaBlob(projectId, evidenceId, signal) {
+  const token = getAccessToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  let response;
+  try {
+    response = await fetch(
+      `${API_BASE}/api/projects/${projectId}/evidence/${evidenceId}/download`,
+      { headers, signal }
+    );
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError('Unable to reach backend to load media preview.', {
+      status: 0,
+      isNetworkError: true,
+    });
+  }
+  if (!response.ok) {
+    if (response.status === 401 && token) {
+      clearAuthSession();
+    }
+    throw new ApiError(`Failed to load media (${response.status}).`, {
+      status: response.status,
+    });
+  }
+  return response.blob();
+}
