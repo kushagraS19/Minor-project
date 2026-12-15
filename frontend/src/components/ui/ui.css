@@ -197,6 +197,36 @@
   color: var(--status-delayed);
 }
 
+.ui-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ui-input--password {
+  padding-right: 40px;
+}
+
+.ui-password-toggle {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ui-password-toggle:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-subtle);
+}
+
 /* Modal */
 .ui-modal-backdrop {
   position: fixed;
