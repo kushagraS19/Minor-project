@@ -3,7 +3,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -14,6 +14,7 @@ from app.models.activity import Activity
 from app.models.analysis_job import AnalysisJob
 from app.models.analysis_result import AnalysisResult
 from app.models.evidence import Evidence
+from app.models.progress_record import ProgressRecord
 from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
@@ -29,6 +30,9 @@ from app.services.vision_providers import (
     DisabledVisionProvider,
     preprocess_evidence_for_vision,
 )
+
+if TYPE_CHECKING:
+    from app.services.progress_aggregation_service import ActivityProgressAggregation
 
 VISION_ANALYSIS_TYPE = "vision_evidence_observation"
 _SENSITIVE_FAILURE_PATTERN = re.compile(
@@ -57,6 +61,57 @@ class AnalysisProviderOutcome:
     provider_name: str
     message: str
     result_data: dict[str, Any] | None = None
+
+
+@dataclass
+class VisionPipelineExecutionResult:
+    """Structured outcome of vision analysis and automatic deterministic progress aggregation."""
+
+    job: AnalysisJob
+    analysis_result: AnalysisResult | None
+    aggregation: "ActivityProgressAggregation | None" = None
+    progress_record: ProgressRecord | None = None
+    created_progress_record: bool = False
+    aggregation_error: str | None = None
+
+
+def _serialize_aggregation_breakdown(
+    aggregation: "ActivityProgressAggregation",
+    *,
+    progress_record_id: int | None,
+) -> dict[str, Any]:
+    """Serialize deterministic component estimates and coverage metrics for JSON persistence."""
+    return {
+        "status": aggregation.status.value,
+        "observed_stage": aggregation.observed_stage.value,
+        "estimated_progress": aggregation.estimated_progress,
+        "model_confidence": aggregation.model_confidence,
+        "observed_weight_ratio": aggregation.observed_weight_ratio,
+        "effective_coverage_ratio": aggregation.effective_coverage_ratio,
+        "missing_or_unassessable_weight_ratio": (
+            aggregation.missing_or_unassessable_weight_ratio
+        ),
+        "assessable_component_count": aggregation.assessable_component_count,
+        "remaining_work_estimate": aggregation.remaining_work_estimate,
+        "uncertainty_notes": list(aggregation.uncertainty_notes),
+        "insufficiency_reasons": list(aggregation.insufficiency_reasons),
+        "calculation_summary": aggregation.calculation_summary,
+        "progress_record_id": progress_record_id,
+        "component_estimates": [
+            {
+                "component_type": item.component_type.value,
+                "assessability_status": item.assessability_status.value,
+                "estimated_progress": item.estimated_progress,
+                "weight": item.weight,
+                "effective_weight": item.effective_weight,
+                "model_confidence": item.model_confidence,
+                "matched_rule": item.matched_rule,
+                "evidence_refs": list(item.evidence_refs),
+                "visibility_limitations": list(item.visibility_limitations),
+            }
+            for item in aggregation.component_estimates
+        ],
+    }
 
 
 class BaseAnalysisProvider(ABC):
@@ -210,12 +265,12 @@ async def request_evidence_analysis(
     return job
 
 
-async def execute_vision_analysis_job(
+async def _execute_vision_analysis_stage(
     db: AsyncSession,
     job_id: int,
     vision_provider: BaseVisionProvider | None = None,
 ) -> tuple[AnalysisJob, AnalysisResult | None]:
-    """Execute a pending AnalysisJob through preprocessing, vision analysis, and persistence."""
+    """Execute a pending AnalysisJob through preprocessing, vision analysis, and result persistence."""
     job = (
         await db.execute(select(AnalysisJob).where(AnalysisJob.id == job_id))
     ).scalar_one_or_none()
@@ -376,10 +431,144 @@ async def execute_vision_analysis_job(
 
     await db.refresh(analysis_result)
     await db.refresh(job)
-
-    # 6. Synchronize project RAG documents (RAG failures never invalidate completed analysis)
-    await sync_project_rag_safely(job.project_id)
     return job, analysis_result
+
+
+async def execute_vision_analysis_pipeline(
+    db: AsyncSession,
+    job_id: int,
+    vision_provider: BaseVisionProvider | None = None,
+) -> VisionPipelineExecutionResult:
+    """Execute vision analysis and automatically trigger deterministic progress aggregation.
+
+    Transaction design (multiple sequential commits):
+    1. Vision preprocessing/inference commits ``AnalysisResult`` and marks
+       ``AnalysisJob`` ``"completed"`` before progress aggregation runs so that
+       downstream aggregation failures never delete persisted observations or leave
+       ``AnalysisJob`` stuck in ``"processing"``.
+    2. Deterministic ``aggregate_and_persist_ai_progress()`` runs in a guarded
+       step: ``ESTIMATED`` persists an ``ai_estimate`` ``ProgressRecord``,
+       ``INSUFFICIENT_EVIDENCE`` persists no ``ProgressRecord`` while keeping
+       component diagnostics, and unexpected aggregation errors roll back cleanly
+       while recording a sanitized diagnostic without failing the vision job.
+    3. RAG synchronization runs via isolated ``sync_project_rag_safely()``.
+    """
+    job, analysis_result = await _execute_vision_analysis_stage(
+        db, job_id, vision_provider=vision_provider
+    )
+    if analysis_result is None:
+        return VisionPipelineExecutionResult(job=job, analysis_result=None)
+
+    analysis_result_id = analysis_result.id
+    persisted_job_id = job.id
+    project_id = job.project_id
+
+    aggregation: "ActivityProgressAggregation | None" = None
+    progress_record: ProgressRecord | None = None
+    progress_record_id: int | None = None
+    created_progress_record = False
+    aggregation_error: str | None = None
+
+    try:
+        from app.services import progress_aggregation_service
+
+        aggregation, progress_record, created_progress_record = (
+            await progress_aggregation_service.aggregate_and_persist_ai_progress(
+                db, analysis_result_id
+            )
+        )
+        if progress_record is not None:
+            progress_record_id = progress_record.id
+    except Exception:
+        await db.rollback()
+        aggregation_error = "Deterministic progress aggregation failed safely."
+
+    try:
+        refreshed_result = (
+            await db.execute(
+                select(AnalysisResult)
+                .where(AnalysisResult.id == analysis_result_id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        base_payload = (
+            dict(refreshed_result.result)
+            if isinstance(refreshed_result.result, dict)
+            else {}
+        )
+        if aggregation is not None:
+            base_payload["progress_aggregation"] = _serialize_aggregation_breakdown(
+                aggregation,
+                progress_record_id=progress_record_id,
+            )
+        else:
+            base_payload["progress_aggregation"] = {
+                "status": "aggregation_failed",
+                "error": aggregation_error
+                or "Deterministic progress aggregation failed safely.",
+            }
+        refreshed_result.result = base_payload
+        await db.commit()
+        await db.refresh(refreshed_result)
+        analysis_result = refreshed_result
+    except Exception:
+        await db.rollback()
+        if aggregation_error is None:
+            aggregation_error = "Failed to persist progress aggregation diagnostics safely."
+        try:
+            analysis_result = (
+                await db.execute(
+                    select(AnalysisResult)
+                    .where(AnalysisResult.id == analysis_result_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one()
+        except Exception:
+            pass
+
+    try:
+        job = (
+            await db.execute(
+                select(AnalysisJob)
+                .where(AnalysisJob.id == persisted_job_id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        if progress_record_id is not None:
+            progress_record = (
+                await db.execute(
+                    select(ProgressRecord)
+                    .where(ProgressRecord.id == progress_record_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
+    except Exception:
+        pass
+
+    # create_ai_progress_record() already runs sync_project_rag_safely() on creation.
+    if not created_progress_record:
+        await sync_project_rag_safely(project_id)
+
+    return VisionPipelineExecutionResult(
+        job=job,
+        analysis_result=analysis_result,
+        aggregation=aggregation,
+        progress_record=progress_record,
+        created_progress_record=created_progress_record,
+        aggregation_error=aggregation_error,
+    )
+
+
+async def execute_vision_analysis_job(
+    db: AsyncSession,
+    job_id: int,
+    vision_provider: BaseVisionProvider | None = None,
+) -> tuple[AnalysisJob, AnalysisResult | None]:
+    """Execute a pending AnalysisJob including deterministic progress aggregation."""
+    pipeline_result = await execute_vision_analysis_pipeline(
+        db, job_id, vision_provider=vision_provider
+    )
+    return pipeline_result.job, pipeline_result.analysis_result
 
 
 async def process_analysis_job(

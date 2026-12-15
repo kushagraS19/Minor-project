@@ -24,7 +24,7 @@ from app.models.evidence import Evidence
 from app.models.progress_record import ProgressRecord
 from app.models.rag_document import RagDocument
 from app.models.user import User
-from app.services import ai_factory
+from app.services import ai_factory, progress_aggregation_service, rag_indexing_service
 from app.services.ai_providers import (
     BaseEmbeddingProvider,
     DisabledEmbeddingProvider,
@@ -34,6 +34,7 @@ from app.services.analysis_service import (
     InvalidAnalysisJobStateError,
     VISION_ANALYSIS_TYPE,
     execute_vision_analysis_job,
+    execute_vision_analysis_pipeline,
     request_evidence_analysis,
 )
 from app.services.gemini_vision_provider import GeminiVisionProvider
@@ -295,8 +296,12 @@ def test_image_and_video_vision_pipeline_persistence_rag_and_isolation(tmp_path:
                     assert res_row.result["observed_stage"] == "superstructure"
                     assert res_row.result["components"][0]["component_type"] == "Columns"
                     assert "progress_percentage" not in res_row.result
+                    assert res_row.result["progress_aggregation"]["status"] == "insufficient_evidence"
+                    assert len(res_row.result["progress_aggregation"]["component_estimates"]) == 7
+                    assert res_row.result["progress_aggregation"]["assessable_component_count"] == 1
+                    assert len(res_row.result["progress_aggregation"]["insufficiency_reasons"]) >= 1
 
-                    # No ProgressRecord created from vision observations
+                    # Default MockVisionProvider has insufficient component coverage -> no ProgressRecord
                     pr_count = (
                         await session.execute(
                             select(func.count())
@@ -550,7 +555,7 @@ def test_vision_pipeline_failures_corrupt_media_timeouts_and_atomic_completion(
                         == "Failed to persist vision analysis result safely."
                     )
 
-                # Confirm ZERO AnalysisResult rows persisted across all failures
+                # Confirm ZERO AnalysisResult and ProgressRecord rows persisted across all failures
                 async with AsyncSessionLocal() as session:
                     ar_count = (
                         await session.execute(
@@ -560,9 +565,510 @@ def test_vision_pipeline_failures_corrupt_media_timeouts_and_atomic_completion(
                         )
                     ).scalar_one()
                     assert ar_count == 0
+
+                    pr_count = (
+                        await session.execute(
+                            select(func.count())
+                            .select_from(ProgressRecord)
+                            .where(ProgressRecord.project_id == p_id)
+                        )
+                    ).scalar_one()
+                    assert pr_count == 0
         finally:
             app.dependency_overrides.clear()
             await _cleanup_users(pm, eng)
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def _make_full_rcc_canned_observation(
+    *,
+    observed_stage: str = "superstructure",
+    confidence: float = 0.85,
+    evidence_refs: list[str] | None = None,
+) -> dict:
+    """Return multi-component observations sufficient for deterministic RCC aggregation."""
+    refs = evidence_refs or ["image_001"]
+    return {
+        "scene_description": "Multi-component structural and masonry RCC building view.",
+        "observed_stage": observed_stage,
+        "components": [
+            {
+                "component_type": "Foundations",
+                "assessable": True,
+                "visual_observation": "Foundation footings cured and completed.",
+                "confidence": 0.90,
+                "evidence_refs": list(refs),
+            },
+            {
+                "component_type": "Columns",
+                "assessable": True,
+                "visual_observation": "RCC columns poured and cured on lower floor.",
+                "confidence": 0.88,
+                "evidence_refs": list(refs),
+            },
+            {
+                "component_type": "Beams",
+                "assessable": True,
+                "visual_observation": "Beam reinforcement and shuttering formwork in place.",
+                "confidence": 0.84,
+                "evidence_refs": list(refs),
+            },
+            {
+                "component_type": "Slabs",
+                "assessable": True,
+                "visual_observation": "Slab formwork installed prior to pour.",
+                "confidence": 0.82,
+                "evidence_refs": list(refs),
+            },
+            {
+                "component_type": "Brickwork",
+                "assessable": True,
+                "visual_observation": "Partial masonry brickwork ongoing.",
+                "confidence": 0.80,
+                "evidence_refs": list(refs),
+            },
+        ],
+        "visibility_limitations": [],
+        "missing_visual_evidence": ["Plastering and finishing elevations"],
+        "overall_confidence": confidence,
+        "cannot_assess_reason": None,
+    }
+
+
+def test_vision_pipeline_automatic_progress_integration_and_reliability(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify P0.1 automatic vision->progress integration, manual authority, idempotency, and error tolerance."""
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    suffix = _unique_suffix()
+    pm = f"vp_pm_{suffix}"
+    other_pm = f"vp_opm_{suffix}"
+    eng = f"vp_eng_{suffix}"
+    unassigned_eng = f"vp_ueng_{suffix}"
+
+    async def run():
+        monkeypatch.setattr(
+            ai_factory, "get_embedding_provider", lambda: _Mock768EmbeddingProvider()
+        )
+        current_vision: list = [
+            MockVisionProvider(canned_data=_make_full_rcc_canned_observation())
+        ]
+        app.dependency_overrides[get_analysis_vision_provider] = lambda: current_vision[0]
+
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client:
+                _, pm_token = await _register_and_login(client, pm, "project_manager")
+                _, other_pm_token = await _register_and_login(
+                    client, other_pm, "project_manager"
+                )
+                eng_id, eng_token = await _register_and_login(
+                    client, eng, "site_engineer"
+                )
+                _, unassigned_token = await _register_and_login(
+                    client, unassigned_eng, "site_engineer"
+                )
+                p_id, a_id = await _setup_project_and_activity(
+                    client, pm_token, eng_id, f"Integration Site {suffix}"
+                )
+                p2_id, _ = await _setup_project_and_activity(
+                    client, other_pm_token, eng_id, f"Other Integration Site {suffix}"
+                )
+
+                # 1. Successful image vision analysis -> automatic ProgressRecord(ai_estimate)
+                img_ev_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(a_id),
+                        "captured_at": "2026-02-12T09:00:00Z",
+                    },
+                    files={"file": ("site_photo.jpg", _make_jpeg_bytes(), "image/jpeg")},
+                )
+                assert img_ev_resp.status_code == 201
+                img_ev_id = img_ev_resp.json()["id"]
+
+                img_job_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence/{img_ev_id}/analysis?execute=true",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                )
+                assert img_job_resp.status_code == 201
+                img_job_data = img_job_resp.json()
+                assert img_job_data["status"] == "completed"
+                assert img_job_data["failure_reason"] is None
+
+                async with AsyncSessionLocal() as session:
+                    img_res = (
+                        await session.execute(
+                            select(AnalysisResult)
+                            .where(
+                                AnalysisResult.project_id == p_id,
+                                AnalysisResult.activity_id == a_id,
+                            )
+                            .order_by(AnalysisResult.id.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one()
+                    agg_meta = img_res.result["progress_aggregation"]
+                    assert agg_meta["status"] == "estimated"
+                    assert agg_meta["observed_weight_ratio"] > 0.60
+                    assert agg_meta["effective_coverage_ratio"] >= 0.60
+                    assert agg_meta["assessable_component_count"] == 5
+                    assert len(agg_meta["component_estimates"]) == 7
+                    assert agg_meta["calculation_summary"]
+
+                    img_pr = (
+                        await session.execute(
+                            select(ProgressRecord).where(
+                                ProgressRecord.analysis_job_id == img_job_data["id"],
+                                ProgressRecord.source == "ai_estimate",
+                            )
+                        )
+                    ).scalar_one()
+                    assert img_pr.evidence_id == img_ev_id
+                    assert img_pr.confidence_score == pytest.approx(0.85)
+                    assert img_pr.progress_percentage == pytest.approx(
+                        agg_meta["estimated_progress"]
+                    )
+                    assert img_pr.remaining_work_estimate is not None
+                    assert agg_meta["calculation_summary"] in (img_pr.notes or "")
+                    assert agg_meta["progress_record_id"] == img_pr.id
+
+                    act_row = await session.get(Activity, a_id)
+                    assert act_row is not None
+                    assert act_row.progress == pytest.approx(img_pr.progress_percentage)
+
+                    rag_types = set(
+                        (
+                            await session.execute(
+                                select(RagDocument.source_type).where(
+                                    RagDocument.project_id == p_id
+                                )
+                            )
+                        ).scalars().all()
+                    )
+                    assert {"analysis_job", "analysis_result", "progress_record"}.issubset(
+                        rag_types
+                    )
+
+                # 2. Successful video vision analysis -> automatic ProgressRecord(ai_estimate)
+                current_vision[0] = MockVisionProvider(
+                    canned_data=_make_full_rcc_canned_observation(
+                        evidence_refs=["frame_001@t=0.00s", "frame_002@t=2.00s"]
+                    )
+                )
+                vid_ev_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(a_id),
+                        "captured_at": "2026-02-12T10:00:00Z",
+                    },
+                    files={
+                        "file": (
+                            "site_walk.mp4",
+                            _make_mp4_bytes(tmp_path),
+                            "video/mp4",
+                        )
+                    },
+                )
+                assert vid_ev_resp.status_code == 201
+                vid_ev_id = vid_ev_resp.json()["id"]
+
+                vid_job_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence/{vid_ev_id}/analysis?execute=true",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                )
+                assert vid_job_resp.status_code == 201
+                vid_job_data = vid_job_resp.json()
+                assert vid_job_data["status"] == "completed"
+
+                async with AsyncSessionLocal() as session:
+                    vid_res = (
+                        await session.execute(
+                            select(AnalysisResult)
+                            .where(
+                                AnalysisResult.project_id == p_id,
+                                AnalysisResult.activity_id == a_id,
+                            )
+                            .order_by(AnalysisResult.id.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one()
+                    assert vid_res.result["media_type"] == "video"
+                    assert vid_res.result["progress_aggregation"]["status"] == "estimated"
+
+                    vid_pr = (
+                        await session.execute(
+                            select(ProgressRecord).where(
+                                ProgressRecord.analysis_job_id == vid_job_data["id"],
+                                ProgressRecord.source == "ai_estimate",
+                            )
+                        )
+                    ).scalar_one()
+                    assert vid_pr.evidence_id == vid_ev_id
+                    assert vid_pr.confidence_score == pytest.approx(0.85)
+
+                    # 3. Duplicate processing does not create duplicate ProgressRecord
+                    _, dup_pr, created_dup = (
+                        await progress_aggregation_service.aggregate_and_persist_ai_progress(
+                            session, vid_res.id
+                        )
+                    )
+                    assert created_dup is False
+                    assert dup_pr is not None
+                    assert dup_pr.id == vid_pr.id
+
+                    vid_pr_count = (
+                        await session.execute(
+                            select(func.count())
+                            .select_from(ProgressRecord)
+                            .where(
+                                ProgressRecord.analysis_job_id == vid_job_data["id"],
+                                ProgressRecord.source == "ai_estimate",
+                            )
+                        )
+                    ).scalar_one()
+                    assert vid_pr_count == 1
+
+                # 4. Manager-confirmed progress is never overwritten by subsequent AI estimates
+                manual_resp = await client.post(
+                    f"/api/projects/{p_id}/activities/{a_id}/progress/confirm",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={
+                        "progress_percentage": 88.0,
+                        "notes": "Manager verified structural milestone.",
+                    },
+                )
+                assert manual_resp.status_code == 201
+
+                current_vision[0] = MockVisionProvider(
+                    canned_data=_make_full_rcc_canned_observation(
+                        observed_stage="foundation", confidence=0.80
+                    )
+                )
+                img2_ev_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(a_id),
+                        "captured_at": "2026-02-12T11:00:00Z",
+                    },
+                    files={"file": ("lower_photo.jpg", _make_jpeg_bytes(), "image/jpeg")},
+                )
+                assert img2_ev_resp.status_code == 201
+                img2_ev_id = img2_ev_resp.json()["id"]
+
+                img2_job_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence/{img2_ev_id}/analysis?execute=true",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                )
+                assert img2_job_resp.status_code == 201
+                assert img2_job_resp.json()["status"] == "completed"
+
+                async with AsyncSessionLocal() as session:
+                    act_after_manual = await session.get(Activity, a_id)
+                    assert act_after_manual is not None
+                    assert act_after_manual.progress == pytest.approx(88.0)
+
+                    img2_pr = (
+                        await session.execute(
+                            select(ProgressRecord).where(
+                                ProgressRecord.analysis_job_id == img2_job_resp.json()["id"],
+                                ProgressRecord.source == "ai_estimate",
+                            )
+                        )
+                    ).scalar_one()
+                    assert img2_pr.progress_percentage < 88.0
+
+                # 5. Insufficient evidence completes vision job without ProgressRecord
+                img3_ev_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(a_id),
+                        "captured_at": "2026-02-12T12:00:00Z",
+                    },
+                    files={"file": ("partial.jpg", _make_jpeg_bytes(), "image/jpeg")},
+                )
+                assert img3_ev_resp.status_code == 201
+                img3_ev_id = img3_ev_resp.json()["id"]
+
+                async with AsyncSessionLocal() as session:
+                    eng_user = await session.get(User, eng_id)
+                    insuff_job = await request_evidence_analysis(
+                        session, p_id, img3_ev_id, eng_user, sync_rag=False
+                    )
+                    insuff_outcome = await execute_vision_analysis_pipeline(
+                        session,
+                        insuff_job.id,
+                        vision_provider=MockVisionProvider(),  # Only Columns -> insufficient
+                    )
+                    assert insuff_outcome.job.status == "completed"
+                    assert insuff_outcome.job.failure_reason is None
+                    assert insuff_outcome.analysis_result is not None
+                    assert insuff_outcome.progress_record is None
+                    assert insuff_outcome.aggregation_error is None
+                    assert (
+                        insuff_outcome.analysis_result.result["progress_aggregation"][
+                            "status"
+                        ]
+                        == "insufficient_evidence"
+                    )
+                    assert (
+                        len(
+                            insuff_outcome.analysis_result.result[
+                                "progress_aggregation"
+                            ]["component_estimates"]
+                        )
+                        == 7
+                    )
+                    assert (
+                        insuff_outcome.analysis_result.result["progress_aggregation"][
+                            "assessable_component_count"
+                        ]
+                        == 1
+                    )
+                    assert (
+                        len(
+                            insuff_outcome.analysis_result.result[
+                                "progress_aggregation"
+                            ]["insufficiency_reasons"]
+                        )
+                        >= 1
+                    )
+
+                    insuff_pr_count = (
+                        await session.execute(
+                            select(func.count())
+                            .select_from(ProgressRecord)
+                            .where(ProgressRecord.analysis_job_id == insuff_job.id)
+                        )
+                    ).scalar_one()
+                    assert insuff_pr_count == 0
+
+                # 6. Aggregation failure keeps AnalysisResult and completed AnalysisJob safely
+                img4_ev_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(a_id),
+                        "captured_at": "2026-02-12T13:00:00Z",
+                    },
+                    files={"file": ("agg_err.jpg", _make_jpeg_bytes(), "image/jpeg")},
+                )
+                assert img4_ev_resp.status_code == 201
+                img4_ev_id = img4_ev_resp.json()["id"]
+
+                async def failing_create_ai_progress(*args, **kwargs):
+                    raise RuntimeError("Simulated DB outage AIzaSecretTokenDoNotExpose")
+
+                with monkeypatch.context() as m_agg:
+                    m_agg.setattr(
+                        progress_aggregation_service,
+                        "create_ai_progress_record",
+                        failing_create_ai_progress,
+                    )
+                    async with AsyncSessionLocal() as session:
+                        eng_user = await session.get(User, eng_id)
+                        agg_err_job = await request_evidence_analysis(
+                            session, p_id, img4_ev_id, eng_user, sync_rag=False
+                        )
+                        agg_err_outcome = await execute_vision_analysis_pipeline(
+                            session,
+                            agg_err_job.id,
+                            vision_provider=MockVisionProvider(
+                                canned_data=_make_full_rcc_canned_observation()
+                            ),
+                        )
+                        assert agg_err_outcome.job.status == "completed"
+                        assert agg_err_outcome.job.failure_reason is None
+                        assert agg_err_outcome.analysis_result is not None
+                        assert agg_err_outcome.progress_record is None
+                        assert (
+                            agg_err_outcome.aggregation_error
+                            == "Deterministic progress aggregation failed safely."
+                        )
+                        agg_err_meta = agg_err_outcome.analysis_result.result[
+                            "progress_aggregation"
+                        ]
+                        assert agg_err_meta["status"] == "aggregation_failed"
+                        assert "AIzaSecretTokenDoNotExpose" not in str(agg_err_meta)
+
+                        persisted_ar = await session.get(
+                            AnalysisResult, agg_err_outcome.analysis_result.id
+                        )
+                        assert persisted_ar is not None
+
+                # 7. RAG indexing failure does not break vision analysis or AI progress creation
+                img5_ev_resp = await client.post(
+                    f"/api/projects/{p_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(a_id),
+                        "captured_at": "2026-02-12T14:00:00Z",
+                    },
+                    files={"file": ("rag_err.jpg", _make_jpeg_bytes(), "image/jpeg")},
+                )
+                assert img5_ev_resp.status_code == 201
+                img5_ev_id = img5_ev_resp.json()["id"]
+
+                async def failing_rag_index(*args, **kwargs):
+                    raise RuntimeError("Simulated RAG outage")
+
+                current_vision[0] = MockVisionProvider(
+                    canned_data=_make_full_rcc_canned_observation()
+                )
+                with monkeypatch.context() as m_rag:
+                    m_rag.setattr(
+                        rag_indexing_service,
+                        "index_project_documents",
+                        failing_rag_index,
+                    )
+                    rag_err_job_resp = await client.post(
+                        f"/api/projects/{p_id}/evidence/{img5_ev_id}/analysis?execute=true",
+                        headers={"Authorization": f"Bearer {eng_token}"},
+                    )
+                    assert rag_err_job_resp.status_code == 201
+                    assert rag_err_job_resp.json()["status"] == "completed"
+
+                async with AsyncSessionLocal() as session:
+                    rag_err_pr = (
+                        await session.execute(
+                            select(ProgressRecord).where(
+                                ProgressRecord.analysis_job_id
+                                == rag_err_job_resp.json()["id"],
+                                ProgressRecord.source == "ai_estimate",
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    assert rag_err_pr is not None
+
+                # 8. Permission and cross-project protections remain enforced
+                unassigned_analysis = await client.post(
+                    f"/api/projects/{p_id}/evidence/{img_ev_id}/analysis?execute=true",
+                    headers={"Authorization": f"Bearer {unassigned_token}"},
+                )
+                assert unassigned_analysis.status_code == 403
+
+                non_owner_progress = await client.get(
+                    f"/api/projects/{p_id}/activities/{a_id}/progress",
+                    headers={"Authorization": f"Bearer {other_pm_token}"},
+                )
+                assert non_owner_progress.status_code == 403
+
+                cross_project_analysis = await client.post(
+                    f"/api/projects/{p2_id}/evidence/{img_ev_id}/analysis?execute=true",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                )
+                assert cross_project_analysis.status_code == 404
+        finally:
+            app.dependency_overrides.clear()
+            await _cleanup_users(pm, other_pm, eng, unassigned_eng)
             await engine.dispose()
 
     asyncio.run(run())

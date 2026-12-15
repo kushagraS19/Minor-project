@@ -500,7 +500,7 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                 assert act_ai_resp.status_code == 201
                 act_ai_id = act_ai_resp.json()["id"]
 
-                # Activity B: Manager confirms 20% FIRST, then newer AI estimate (66.30%) arrives ->
+                # Activity B: Automatic AI estimate (66.30%) arrives first, then manager confirms 20% ->
                 # manager-confirmed 20% MUST retain precedence in delay detection!
                 act_mgr_resp = await client.post(
                     f"/api/projects/{p_id}/activities",
@@ -551,17 +551,37 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                     ).scalars().all()
                     ar_a, ar_b = results[0], results[1]
 
-                    # Activity A (no manual confirmation): AI estimate 66.30% persists and drives delay -> on_track
-                    agg_a, rec_a, created_a = await aggregate_and_persist_ai_progress(session, ar_a.id)
-                    assert created_a is True
-                    assert agg_a.estimated_progress == pytest.approx(66.30)
+                    # Activity A (no manual confirmation): execute=true automatically created AI ProgressRecord (66.30%)
+                    rec_a = (
+                        await session.execute(
+                            select(ProgressRecord).where(
+                                ProgressRecord.analysis_job_id == job_a_resp.json()["id"],
+                                ProgressRecord.source == ProgressSource.AI_ESTIMATE.value,
+                            )
+                        )
+                    ).scalar_one_or_none()
                     assert rec_a is not None
-                    assert rec_a.source == ProgressSource.AI_ESTIMATE.value
+                    assert rec_a.evidence_id == ev_a.json()["id"]
+                    assert rec_a.progress_percentage == pytest.approx(66.30)
 
-                    # Duplicate call returns existing record without duplicating
-                    _, rec_a_dup, created_a_dup = await aggregate_and_persist_ai_progress(session, ar_a.id)
+                    # Calling aggregation again for the same AnalysisResult returns existing record without duplicating
+                    agg_a, rec_a_dup, created_a_dup = await aggregate_and_persist_ai_progress(session, ar_a.id)
                     assert created_a_dup is False
+                    assert agg_a.estimated_progress == pytest.approx(66.30)
+                    assert rec_a_dup is not None
                     assert rec_a_dup.id == rec_a.id
+
+                    a_pr_count = (
+                        await session.execute(
+                            select(func.count())
+                            .select_from(ProgressRecord)
+                            .where(
+                                ProgressRecord.project_id == p_id,
+                                ProgressRecord.activity_id == act_ai_id,
+                            )
+                        )
+                    ).scalar_one()
+                    assert a_pr_count == 1
 
                     delay_a = await assess_activity_delay(
                         session, p_id, act_ai_id, pm_user, evaluation_date=date(2026, 3, 11)
@@ -569,7 +589,27 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                     assert delay_a.actual_progress == pytest.approx(66.30)
                     assert delay_a.status.value == "on_track"
 
-                    # Activity B: Manager confirms 20.0% FIRST, then newer AI estimate 66.30% arrives (with RAG disabled to test resilience)
+                    # Activity B: execute=true automatically created AI estimate (66.30%); duplicate call returns existing
+                    rec_b = (
+                        await session.execute(
+                            select(ProgressRecord).where(
+                                ProgressRecord.analysis_job_id == job_b_resp.json()["id"],
+                                ProgressRecord.source == ProgressSource.AI_ESTIMATE.value,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    assert rec_b is not None
+                    assert rec_b.evidence_id == ev_b.json()["id"]
+                    assert rec_b.progress_percentage == pytest.approx(66.30)
+
+                    agg_b, rec_b_dup, created_b_dup = await aggregate_and_persist_ai_progress(session, ar_b.id)
+                    assert created_b_dup is False
+                    assert agg_b.estimated_progress == pytest.approx(66.30)
+                    assert rec_b_dup is not None
+                    assert rec_b_dup.id == rec_b.id
+
+                    # Then manager confirms 20.0% (with RAG disabled to test resilience)
+                    active_emb[0] = DisabledEmbeddingProvider(reason="RAG offline.")
                     manual_b = await confirm_activity_progress(
                         session,
                         p_id,
@@ -581,13 +621,6 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                         ),
                     )
                     assert manual_b.source == ProgressSource.MANUAL_CONFIRMATION.value
-
-                    active_emb[0] = DisabledEmbeddingProvider(reason="RAG offline.")
-                    agg_b, rec_b, created_b = await aggregate_and_persist_ai_progress(session, ar_b.id)
-                    assert created_b is True
-                    assert agg_b.estimated_progress == pytest.approx(66.30)
-                    assert rec_b is not None
-                    assert rec_b.source == ProgressSource.AI_ESTIMATE.value
 
                     # Both historical records preserved in ProgressRecord history
                     b_history = (
@@ -601,10 +634,12 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                         )
                     ).scalars().all()
                     assert len(b_history) == 2
-                    assert b_history[0].source == ProgressSource.MANUAL_CONFIRMATION.value
-                    assert b_history[1].source == ProgressSource.AI_ESTIMATE.value
+                    assert b_history[0].source == ProgressSource.AI_ESTIMATE.value
+                    assert b_history[0].id == rec_b.id
+                    assert b_history[1].source == ProgressSource.MANUAL_CONFIRMATION.value
+                    assert b_history[1].id == manual_b.id
 
-                    # Delay detection on Activity B MUST give precedence to manager-confirmed 20% over newer AI 66.30%
+                    # Delay detection on Activity B MUST give precedence to manager-confirmed 20% over AI 66.30%
                     delay_b = await assess_activity_delay(
                         session, p_id, act_mgr_id, pm_user, evaluation_date=date(2026, 3, 11)
                     )
