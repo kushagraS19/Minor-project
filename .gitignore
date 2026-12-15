@@ -13,3 +13,7 @@ __pycache__/
 
 # Local uploaded development media
 uploads/
+
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/

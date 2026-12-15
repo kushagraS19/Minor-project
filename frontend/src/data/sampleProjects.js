@@ -1,0 +1,236 @@
+import siteHeroImg from '../assets/site-hero.jpg';
+import evidenceBayImg from '../assets/evidence-bay.jpg';
+
+export const SAMPLE_PROJECTS = [
+  {
+    id: 'PRJ-104',
+    name: 'Northgate Commercial Block B',
+    location: 'Sector 62, Noida · 28.6279° N, 77.3649° E',
+    geofenceRadius: '200m radius',
+    window: 'Jan 05 – Oct 30, 2026',
+    manager: 'A. Deshmukh',
+    engineersAssigned: 3,
+    overallExpected: 64.5,
+    overallActual: 58.2,
+    milestones: [
+      { label: 'Substructure Pour', date: 'Mar 12', status: 'completed' },
+      { label: 'Level 3 Roof Slab', date: 'May 28', status: 'in_progress' },
+      { label: 'Envelope Masonry', date: 'Jul 18', status: 'planned' },
+    ],
+    activities: [
+      {
+        id: 'ACT-01',
+        name: 'Foundations & Footings',
+        dates: 'Jan 05 – Feb 20',
+        expected: 100,
+        actual: 100,
+        authority: 'Manual Confirmed',
+        authorityTone: 'manual',
+        delayStatus: 'on_track',
+        delayLabel: 'On Track',
+        varianceDays: 0,
+        evidence: {
+          photo: siteHeroImg,
+          filename: 'footings_south_grid.jpg',
+          capturedAt: 'Feb 18, 2026 · 09:42 IST',
+          engineer: 'R. Verma (Site Engineer)',
+          gpsStatus: 'Verified · 38m from centroid',
+          gpsTone: 'verified',
+        },
+        aggregation: {
+          status: 'Estimated (Manager Sign-off)',
+          coverage: '0.90 effective coverage',
+          summary:
+            'Manager confirmation recorded at 100.0% supersedes earlier visual inspection estimate (95.0%).',
+          components: [
+            { name: 'Foundations', status: 'Observed & Assessable', weight: '0.15', pct: '95%' },
+            { name: 'Columns', status: 'Observed & Assessable', weight: '0.15', pct: '95%' },
+          ],
+        },
+        explanation:
+          'Baseline completed on schedule. Confirmed inspection notes and verified south-grid photos align with milestone closure.',
+      },
+      {
+        id: 'ACT-02',
+        name: 'RCC Columns & Beams — Level 2',
+        dates: 'Feb 22 – Apr 28',
+        expected: 82,
+        actual: 67.5,
+        authority: 'AI Estimate',
+        authorityTone: 'ai_estimate',
+        delayStatus: 'at_risk',
+        delayLabel: 'At Risk',
+        varianceDays: 3,
+        evidence: {
+          photo: evidenceBayImg,
+          filename: 'bay_c4_columns_formwork.jpg',
+          capturedAt: 'Apr 16, 2026 · 14:15 IST',
+          engineer: 'R. Verma (Site Engineer)',
+          gpsStatus: 'Verified · 64m from centroid',
+          gpsTone: 'verified',
+        },
+        aggregation: {
+          status: 'Estimated (Deterministic RCC Rules)',
+          coverage: '0.75 effective coverage',
+          summary:
+            '5 of 7 structural and enclosure components assessed via clear daylight bay framing. Beams and slabs remain in shuttering stage (55%).',
+          components: [
+            { name: 'Columns', status: 'Observed & Assessable', weight: '0.15', pct: '95%' },
+            { name: 'Beams', status: 'Observed & Assessable', weight: '0.12', pct: '55%' },
+            { name: 'Slabs', status: 'Observed & Assessable', weight: '0.18', pct: '55%' },
+            { name: 'Brickwork', status: 'Observed & Assessable', weight: '0.15', pct: '50%' },
+          ],
+        },
+        explanation:
+          'Progress lag of 14.5% places the activity in At Risk (+3d schedule variance). Grounded context shows slab shuttering completed on Bays A–C while Bay D reinforcement awaits pour clearance.',
+      },
+      {
+        id: 'ACT-03',
+        name: 'Level 3 Perimeter Slab Formwork',
+        dates: 'Mar 15 – Apr 10',
+        expected: 100,
+        actual: 62,
+        authority: 'Manual Confirmed',
+        authorityTone: 'manual',
+        delayStatus: 'delayed',
+        delayLabel: 'Delayed',
+        varianceDays: 11,
+        evidence: {
+          photo: siteHeroImg,
+          filename: 'east_perimeter_shoring.jpg',
+          capturedAt: 'Apr 14, 2026 · 16:08 IST',
+          engineer: 'K. Nair (Site Engineer)',
+          gpsStatus: 'Verified · 112m from centroid',
+          gpsTone: 'verified',
+        },
+        aggregation: {
+          status: 'Manager Authoritative Override',
+          coverage: '0.72 effective coverage',
+          summary:
+            'Manager confirmed 62.0% actual progress after inspection of incomplete east-wing shoring; subsequent AI frame estimates remain preserved in history without overwriting.',
+          components: [
+            { name: 'Slabs', status: 'Observed & Assessable', weight: '0.18', pct: '55%' },
+            { name: 'Beams', status: 'Partially Assessable', weight: '0.06 eff.', pct: '55%' },
+          ],
+        },
+        explanation:
+          'Past planned end date (Apr 10) with 38.0% gap triggers Delayed status (11d variance). Missing steel prop sign-off and east-wing formwork rework cited in manager field notes.',
+      },
+      {
+        id: 'ACT-04',
+        name: 'Internal Masonry & Plastering',
+        dates: 'May 05 – Jun 30',
+        expected: 0,
+        actual: 0,
+        authority: 'Insufficient Evidence',
+        authorityTone: 'insufficient',
+        delayStatus: 'not_yet_due',
+        delayLabel: 'Not Yet Due',
+        varianceDays: 0,
+        evidence: {
+          photo: evidenceBayImg,
+          filename: 'west_bay_preview.jpg',
+          capturedAt: 'Apr 15, 2026 · 11:20 IST',
+          engineer: 'K. Nair (Site Engineer)',
+          gpsStatus: 'Outside Geofence · 285m',
+          gpsTone: 'outside_geofence',
+        },
+        aggregation: {
+          status: 'INSUFFICIENT_EVIDENCE',
+          coverage: '0.15 effective coverage (< 0.60 min)',
+          summary:
+            'Only 1 assessable component (Brickwork) visible. Deterministic engine preserves component observation without fabricating an activity percentage.',
+          components: [
+            { name: 'Brickwork', status: 'Observed & Assessable', weight: '0.15', pct: '50%' },
+            { name: 'Plastering', status: 'Not Visible', weight: '0.12', pct: '—' },
+            { name: 'Finishing', status: 'Not Visible', weight: '0.13', pct: '—' },
+          ],
+        },
+        explanation:
+          'Scheduled start begins May 05. Submitted preview image was flagged Outside Geofence (285m vs 200m limit) and lacks multi-room coverage.',
+      },
+    ],
+  },
+  {
+    id: 'PRJ-109',
+    name: 'Metro Operations Depot Annex',
+    location: 'Whitefield, Bengaluru · 12.9698° N, 77.7500° E',
+    geofenceRadius: '300m radius',
+    window: 'Feb 01 – Nov 15, 2026',
+    manager: 'S. Kulkarni',
+    engineersAssigned: 2,
+    overallExpected: 49.0,
+    overallActual: 47.5,
+    milestones: [
+      { label: 'Piling & Grade Slab', date: 'Mar 25', status: 'completed' },
+      { label: 'Structural Grid Frame', date: 'Jun 10', status: 'in_progress' },
+      { label: 'Roof Truss & Cladding', date: 'Aug 30', status: 'planned' },
+    ],
+    activities: [
+      {
+        id: 'ACT-11',
+        name: 'Piling & Grade Beam Cap',
+        dates: 'Feb 01 – Mar 22',
+        expected: 100,
+        actual: 100,
+        authority: 'Manual Confirmed',
+        authorityTone: 'manual',
+        delayStatus: 'on_track',
+        delayLabel: 'On Track',
+        varianceDays: 0,
+        evidence: {
+          photo: siteHeroImg,
+          filename: 'depot_grade_beams.jpg',
+          capturedAt: 'Mar 21, 2026 · 10:12 IST',
+          engineer: 'P. Menon (Site Engineer)',
+          gpsStatus: 'Verified · 51m from centroid',
+          gpsTone: 'verified',
+        },
+        aggregation: {
+          status: 'Estimated (Manager Sign-off)',
+          coverage: '0.88 effective coverage',
+          summary: 'Confirmed complete prior to milestone cut-off date.',
+          components: [
+            { name: 'Foundations', status: 'Observed & Assessable', weight: '0.15', pct: '95%' },
+            { name: 'Beams', status: 'Observed & Assessable', weight: '0.12', pct: '95%' },
+          ],
+        },
+        explanation:
+          'All piling caps poured and verified within project geofence.',
+      },
+      {
+        id: 'ACT-12',
+        name: 'Primary Columns & Transfer Slab',
+        dates: 'Mar 24 – May 20',
+        expected: 46,
+        actual: 43,
+        authority: 'AI Estimate',
+        authorityTone: 'ai_estimate',
+        delayStatus: 'on_track',
+        delayLabel: 'On Track',
+        varianceDays: 1,
+        evidence: {
+          photo: evidenceBayImg,
+          filename: 'depot_transfer_columns.jpg',
+          capturedAt: 'Apr 17, 2026 · 08:55 IST',
+          engineer: 'P. Menon (Site Engineer)',
+          gpsStatus: 'Verified · 92m from centroid',
+          gpsTone: 'verified',
+        },
+        aggregation: {
+          status: 'Estimated (Deterministic RCC Rules)',
+          coverage: '0.68 effective coverage',
+          summary:
+            'Rebar cages and shuttering assemblies verified across structural bays; within 3% tolerance of linear schedule baseline.',
+          components: [
+            { name: 'Columns', status: 'Observed & Assessable', weight: '0.15', pct: '80%' },
+            { name: 'Beams', status: 'Observed & Assessable', weight: '0.12', pct: '35%' },
+            { name: 'Slabs', status: 'Observed & Assessable', weight: '0.18', pct: '35%' },
+          ],
+        },
+        explanation:
+          'Schedule variance of 3.0% remains comfortably within the 5% on-track threshold.',
+      },
+    ],
+  },
+];

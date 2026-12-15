@@ -1,0 +1,50 @@
+:root {
+  /* Architectural / Industrial Surface Tokens */
+  --bg-canvas: #f6f5f1;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eceae3;
+  --bg-ink: #181d20;
+  --bg-ink-elevated: #232a2e;
+
+  /* Ink & Hierarchy */
+  --text-primary: #181d20;
+  --text-secondary: #485156;
+  --text-muted: #6c757b;
+  --text-on-ink: #f6f5f1;
+  --text-on-ink-muted: #adb5ba;
+
+  /* Structural Accents */
+  --accent-brand: #b4532a;
+  --accent-brand-hover: #96411e;
+  --accent-brand-soft: #f5ebe6;
+  --accent-blueprint: #2d4f6c;
+  --accent-blueprint-soft: #e9eff4;
+
+  /* Semantic Schedule & Verification Tones */
+  --status-on-track: #215b3e;
+  --status-on-track-bg: #e6efe9;
+  --status-at-risk: #8a5610;
+  --status-at-risk-bg: #f6eedf;
+  --status-delayed: #942b20;
+  --status-delayed-bg: #f5e6e4;
+  --status-neutral: #4b555c;
+  --status-neutral-bg: #eaecef;
+
+  /* Hairlines & Geometry */
+  --border-hairline: #dbd7ce;
+  --border-strong: #c2bdb1;
+  --border-on-ink: #30383d;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Typography */
+  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Layout & Shadows */
+  --container-max: 1200px;
+  --shadow-panel: 0 1px 2px rgba(24, 29, 32, 0.05), 0 8px 24px rgba(24, 29, 32, 0.04);
+}

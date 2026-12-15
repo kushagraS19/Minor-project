@@ -1,0 +1,137 @@
+.navbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background-color: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.navbar__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 68px;
+  gap: 24px;
+}
+
+.navbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--text-primary);
+}
+
+.navbar__wordmark {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.navbar__name {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.navbar__sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.navbar__links {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.navbar__links a:hover {
+  color: var(--text-primary);
+}
+
+.navbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.navbar__toggle {
+  display: none;
+  background: transparent;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.navbar__drawer {
+  border-top: 1px solid var(--border-hairline);
+  background-color: var(--bg-surface);
+  padding: 16px 0 20px;
+}
+
+.navbar__drawer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+@media (max-width: 900px) {
+  .navbar__links,
+  .navbar__actions {
+    display: none;
+  }
+
+  .navbar__toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .navbar__inner {
+    height: 56px;
+    gap: 12px;
+  }
+
+  .navbar__brand {
+    gap: 9px;
+  }
+
+  .navbar__name {
+    font-size: 15px;
+  }
+
+  .navbar__sub {
+    font-size: 9.5px;
+  }
+
+  .navbar__drawer {
+    padding: 10px 0 16px;
+  }
+
+  .navbar__drawer-inner {
+    gap: 4px;
+    font-size: 14px;
+    align-items: flex-start;
+  }
+
+  .navbar__drawer-inner a:not(.btn) {
+    width: 100%;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .navbar__drawer-inner .btn {
+    margin-top: 10px;
+  }
+}
