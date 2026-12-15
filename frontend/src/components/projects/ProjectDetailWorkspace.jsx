@@ -13,6 +13,7 @@ import { Button } from '../ui/Button';
 import { PinIcon, PlusIcon } from '../ui/Icons';
 import { SelectInput, TextInput } from '../ui/Input';
 import { Panel, PanelBody, PanelHeader } from '../ui/Panel';
+import { ProjectScheduleSection } from '../schedule/ProjectScheduleSection';
 import { ProjectFormModal } from './ProjectFormModal';
 import './ProjectDetailWorkspace.css';
 
@@ -301,6 +302,8 @@ export function ProjectDetailWorkspace() {
           </div>
         </PanelBody>
       </Panel>
+
+      <ProjectScheduleSection project={project} isOwnerManager={isOwnerManager} />
 
       <Panel>
         <PanelHeader

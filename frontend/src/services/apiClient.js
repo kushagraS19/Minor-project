@@ -243,6 +243,38 @@ export async function fetchProjectActivities(projectId) {
   return apiRequest(`/api/projects/${projectId}/activities`);
 }
 
+export async function createProjectActivity(projectId, payload) {
+  return apiRequest(`/api/projects/${projectId}/activities`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function updateProjectActivity(projectId, activityId, payload) {
+  return apiRequest(`/api/projects/${projectId}/activities/${activityId}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export async function fetchProjectMilestones(projectId) {
+  return apiRequest(`/api/projects/${projectId}/milestones`);
+}
+
+export async function createProjectMilestone(projectId, payload) {
+  return apiRequest(`/api/projects/${projectId}/milestones`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function updateProjectMilestone(projectId, milestoneId, payload) {
+  return apiRequest(`/api/projects/${projectId}/milestones/${milestoneId}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
 export async function fetchProjectEvidence(projectId, filters = {}) {
   const params = new URLSearchParams();
   if (filters.activityId) params.set('activity_id', String(filters.activityId));

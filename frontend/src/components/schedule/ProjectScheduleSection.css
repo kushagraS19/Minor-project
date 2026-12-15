@@ -1,0 +1,213 @@
+.project-schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.schedule-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.schedule-stat {
+  padding: 9px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+}
+
+.schedule-stat--overdue {
+  border-color: rgba(148, 43, 32, 0.35);
+  background-color: var(--status-delayed-bg);
+}
+
+.schedule-stat__label {
+  display: block;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.schedule-stat__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.schedule-stat__val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.schedule-stat--overdue .schedule-stat__val {
+  color: var(--status-delayed);
+}
+
+.schedule-stat__sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.schedule-filter-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.schedule-chip {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.schedule-chip--active {
+  border-color: var(--accent-blueprint);
+  background-color: var(--accent-blueprint-soft);
+  color: var(--accent-blueprint);
+  font-weight: 600;
+}
+
+.schedule-activity-list,
+.schedule-milestone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.schedule-activity-row,
+.schedule-milestone-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+}
+
+.schedule-activity-row--overdue,
+.schedule-milestone-row--overdue {
+  border-left: 3px solid var(--status-delayed);
+}
+
+.schedule-activity-row--upcoming {
+  border-left: 3px solid var(--accent-blueprint);
+}
+
+.schedule-activity-row__top,
+.schedule-milestone-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 8px;
+}
+
+.schedule-activity-row__name,
+.schedule-milestone-row__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.schedule-activity-row__badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.schedule-activity-row__meta,
+.schedule-milestone-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.schedule-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background-color: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.schedule-progress-fill {
+  height: 100%;
+  border-radius: 3px;
+}
+
+.schedule-progress-fill--on_track {
+  background-color: var(--status-on-track);
+}
+
+.schedule-progress-fill--delayed {
+  background-color: var(--status-delayed);
+}
+
+.schedule-progress-fill--blueprint {
+  background-color: var(--accent-blueprint);
+}
+
+.schedule-activity-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.schedule-milestone-row__desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.schedule-modal-form,
+.activity-detail-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.schedule-modal-form__row,
+.activity-detail-modal__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.activity-detail-modal__timestamps {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+@media (min-width: 760px) {
+  .schedule-overview-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
