@@ -7,6 +7,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import relationship
@@ -27,6 +28,8 @@ class DelayAssessment(Base):
             "variance_days >= 0",
             name="ck_delay_assessments_variance_days_non_negative",
         ),
+        # Needed so DelayExplanation can reference (id, project_id) via a composite FK
+        UniqueConstraint("id", "project_id", name="uq_delay_assessments_id_project_id"),
         # Ensures the referenced activity belongs to the referenced project
         ForeignKeyConstraint(
             ["activity_id", "project_id"],
@@ -63,4 +66,11 @@ class DelayAssessment(Base):
         "Activity",
         back_populates="delay_assessments",
         overlaps="delay_assessments,project",
+    )
+    delay_explanations = relationship(
+        "DelayExplanation",
+        back_populates="delay_assessment",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="delay_explanations,project",
     )

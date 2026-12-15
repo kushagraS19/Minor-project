@@ -51,9 +51,15 @@ class BaseEmbeddingProvider(ABC):
 
     name: str = "base"
 
-    def __init__(self, model_name: str, timeout_seconds: float = 15.0) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        timeout_seconds: float = 15.0,
+        output_dimensionality: int | None = None,
+    ) -> None:
         self.model_name = model_name
         self.timeout_seconds = timeout_seconds
+        self.output_dimensionality = output_dimensionality
 
     @abstractmethod
     async def generate_embedding(

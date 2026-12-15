@@ -85,6 +85,7 @@ def get_embedding_provider(app_settings: Settings | None = None) -> BaseEmbeddin
             api_key=api_key,
             model_name=cfg.EMBEDDING_MODEL,
             timeout_seconds=cfg.LLM_TIMEOUT_SECONDS,
+            output_dimensionality=cfg.EMBEDDING_DIMENSION,
         )
 
     return DisabledEmbeddingProvider(

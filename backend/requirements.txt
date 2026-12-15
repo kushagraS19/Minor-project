@@ -4,6 +4,7 @@ pydantic-settings
 sqlalchemy[asyncio]
 asyncpg
 alembic
+pgvector
 pwdlib[argon2]
 email-validator
 PyJWT

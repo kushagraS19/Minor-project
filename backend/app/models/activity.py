@@ -90,3 +90,10 @@ class Activity(Base):
         passive_deletes=True,
         overlaps="progress_records,project",
     )
+    rag_documents = relationship(
+        "RagDocument",
+        back_populates="activity",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="project,rag_documents",
+    )

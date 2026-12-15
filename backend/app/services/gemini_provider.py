@@ -133,9 +133,14 @@ class GeminiEmbeddingProvider(BaseEmbeddingProvider):
         api_key: str,
         model_name: str = "gemini-embedding-001",
         timeout_seconds: float = 15.0,
+        output_dimensionality: int | None = 768,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        super().__init__(model_name=model_name, timeout_seconds=timeout_seconds)
+        super().__init__(
+            model_name=model_name,
+            timeout_seconds=timeout_seconds,
+            output_dimensionality=output_dimensionality,
+        )
         self._api_key = api_key.strip()
         self._transport = transport
 
@@ -165,6 +170,8 @@ class GeminiEmbeddingProvider(BaseEmbeddingProvider):
             "model": f"models/{self.model_name}",
             "content": {"parts": [{"text": text}]},
         }
+        if self.output_dimensionality is not None:
+            payload["outputDimensionality"] = self.output_dimensionality
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": self._api_key,

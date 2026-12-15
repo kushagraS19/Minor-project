@@ -16,12 +16,14 @@ from app.models import (  # noqa: F401
     AnalysisJob,
     AnalysisResult,
     DelayAssessment,
+    DelayExplanation,
     Evidence,
     Milestone,
     ProgressRecord,
     ProgressUpdate,
     Project,
     ProjectAssignment,
+    RagDocument,
     User,
 )
 

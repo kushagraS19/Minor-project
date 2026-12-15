@@ -11,6 +11,7 @@ engine = create_async_engine(
     echo=False,
 )
 
+
 # Session factory for creating AsyncSession instances
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
