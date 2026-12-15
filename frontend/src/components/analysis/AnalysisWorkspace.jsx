@@ -137,10 +137,16 @@ export function AnalysisWorkspace() {
                 actId
               );
               const sorted = Array.isArray(records) ? records : [];
+              const aiRecords = sorted.filter((rec) => rec.source === 'ai_estimate');
+              const manualRecords = sorted.filter(
+                (rec) => rec.source === 'manual_confirmation'
+              );
               const aiEstimate =
-                sorted.find((rec) => rec.source === 'ai_estimate') || null;
+                aiRecords.length > 0 ? aiRecords[aiRecords.length - 1] : null;
               const manualConfirmation =
-                sorted.find((rec) => rec.source === 'manual_confirmation') || null;
+                manualRecords.length > 0
+                  ? manualRecords[manualRecords.length - 1]
+                  : null;
               return [actId, { aiEstimate, manualConfirmation }];
             } catch {
               return [actId, { aiEstimate: null, manualConfirmation: null }];
