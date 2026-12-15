@@ -137,7 +137,22 @@ async def _get_latest_progress_record(
     project_id: int,
     activity_id: int,
 ) -> ProgressRecord | None:
-    result = await db.execute(
+    """Select authoritative progress record: manager-confirmed takes precedence over AI estimates."""
+    manual_result = await db.execute(
+        select(ProgressRecord)
+        .where(
+            ProgressRecord.project_id == project_id,
+            ProgressRecord.activity_id == activity_id,
+            ProgressRecord.source == "manual_confirmation",
+        )
+        .order_by(ProgressRecord.recorded_at.desc(), ProgressRecord.id.desc())
+        .limit(1)
+    )
+    manual_record = manual_result.scalar_one_or_none()
+    if manual_record is not None:
+        return manual_record
+
+    fallback_result = await db.execute(
         select(ProgressRecord)
         .where(
             ProgressRecord.project_id == project_id,
@@ -146,7 +161,7 @@ async def _get_latest_progress_record(
         .order_by(ProgressRecord.recorded_at.desc(), ProgressRecord.id.desc())
         .limit(1)
     )
-    return result.scalar_one_or_none()
+    return fallback_result.scalar_one_or_none()
 
 
 def _to_response(
