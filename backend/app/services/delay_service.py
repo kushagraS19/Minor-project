@@ -13,7 +13,6 @@ from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import (
     ActivityNotFoundError,
     _verify_project_owner,
-    _verify_project_read_access,
 )
 
 ON_TRACK_MAX_GAP_PERCENT = 5.0
@@ -254,8 +253,8 @@ async def list_project_delay_assessments(
     activity_id: int | None = None,
     status: DelayStatus | None = None,
 ) -> list[DelayAssessment]:
-    """List delay assessments for an owned or assigned project."""
-    await _verify_project_read_access(db, project_id, user)
+    """List delay assessments for a project owned by the authenticated manager."""
+    await _verify_project_owner(db, project_id, user)
 
     query = select(DelayAssessment).where(DelayAssessment.project_id == project_id)
     if activity_id is not None:
@@ -274,8 +273,8 @@ async def get_latest_activity_delay_assessment(
     activity_id: int,
     user: User,
 ) -> DelayAssessment:
-    """Return the most recent delay assessment for a project activity."""
-    await _verify_project_read_access(db, project_id, user)
+    """Return the most recent delay assessment for an activity in an owned project."""
+    await _verify_project_owner(db, project_id, user)
     await _get_activity_in_project(db, project_id, activity_id)
 
     result = await db.execute(

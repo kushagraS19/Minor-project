@@ -1,16 +1,21 @@
 import { Link, NavLink } from 'react-router-dom';
-import { APP_NAV_ITEMS } from '../../config/appNavigation';
+import { getNavItemsForRole } from '../../config/appNavigation';
+import { useAuthSession } from '../../hooks/useAuthSession';
 import { BrandMark, SidebarToggleIcon } from '../ui/Icons';
 import './Sidebar.css';
 
 export function Sidebar({ collapsed, onToggleCollapse }) {
+  const { user } = useAuthSession();
+  const navItems = getNavItemsForRole(user?.role);
+  const homePath = user?.role === 'site_engineer' ? '/app/projects' : '/app';
+
   return (
     <aside
       className={`app-sidebar ${collapsed ? 'app-sidebar--collapsed' : ''}`}
       aria-label="Application sidebar"
     >
       <div className="app-sidebar__top">
-        <Link to="/app" className="app-sidebar__brand" title="SiteSightAI Workspace">
+        <Link to={homePath} className="app-sidebar__brand" title="SiteSightAI Workspace">
           <BrandMark size={22} />
           {!collapsed && (
             <div className="app-sidebar__wordmark">
@@ -33,7 +38,7 @@ export function Sidebar({ collapsed, onToggleCollapse }) {
       </div>
 
       <nav className="app-sidebar__nav" aria-label="Workspace modules">
-        {APP_NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const IconComponent = item.icon;
           return (
             <NavLink

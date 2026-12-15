@@ -157,23 +157,35 @@ def test_manager_confirms_progress_and_history_is_preserved(tmp_path, monkeypatc
                 )
                 assert second_resp.status_code == 201
 
-                # Both manager and assigned engineer see full preserved history and latest record
-                for token in (pm_token, eng_token):
-                    hist_resp = await client.get(
-                        f"/api/projects/{project_id}/activities/{activity_id}/progress",
-                        headers={"Authorization": f"Bearer {token}"},
-                    )
-                    assert hist_resp.status_code == 200
-                    hist = hist_resp.json()
-                    assert [item["progress_percentage"] for item in hist] == [30.0, 75.5]
-                    assert all(item["source"] == "manual_confirmation" for item in hist)
+                # Owning manager sees full preserved history and latest record; engineer gets 403
+                hist_resp = await client.get(
+                    f"/api/projects/{project_id}/activities/{activity_id}/progress",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert hist_resp.status_code == 200
+                hist = hist_resp.json()
+                assert [item["progress_percentage"] for item in hist] == [30.0, 75.5]
+                assert all(item["source"] == "manual_confirmation" for item in hist)
 
-                    latest_resp = await client.get(
-                        f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
-                        headers={"Authorization": f"Bearer {token}"},
+                latest_resp = await client.get(
+                    f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert latest_resp.status_code == 200
+                assert latest_resp.json()["progress_percentage"] == 75.5
+
+                assert (
+                    await client.get(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress",
+                        headers={"Authorization": f"Bearer {eng_token}"},
                     )
-                    assert latest_resp.status_code == 200
-                    assert latest_resp.json()["progress_percentage"] == 75.5
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                        headers={"Authorization": f"Bearer {eng_token}"},
+                    )
+                ).status_code == 403
 
                 # Activity progress summary also reflects latest confirmed value
                 act_resp = await client.get(
@@ -410,16 +422,21 @@ def test_latest_progress_prefers_manual_confirmation_and_falls_back_to_ai(
                     )
                     ai_rec_2_id = ai_rec_2.id
 
-                for token in (pm_token, eng_token):
-                    latest_ai = await client.get(
+                latest_ai = await client.get(
+                    f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert latest_ai.status_code == 200
+                data = latest_ai.json()
+                assert data["id"] == ai_rec_2_id
+                assert data["source"] == "ai_estimate"
+                assert data["progress_percentage"] == 48.0
+                assert (
+                    await client.get(
                         f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
-                        headers={"Authorization": f"Bearer {token}"},
+                        headers={"Authorization": f"Bearer {eng_token}"},
                     )
-                    assert latest_ai.status_code == 200
-                    data = latest_ai.json()
-                    assert data["id"] == ai_rec_2_id
-                    assert data["source"] == "ai_estimate"
-                    assert data["progress_percentage"] == 48.0
+                ).status_code == 403
 
                 # Case 2: Manager confirmation exists + newer AI estimate arrives -> latest stays manual_confirmation
                 confirm_resp = await client.post(
@@ -447,16 +464,15 @@ def test_latest_progress_prefers_manual_confirmation_and_falls_back_to_ai(
                         session, ai_job_3.id, 78.0, confidence_score=0.90, notes="Newer AI v3"
                     )
 
-                for token in (pm_token, eng_token):
-                    latest_manual = await client.get(
-                        f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
-                        headers={"Authorization": f"Bearer {token}"},
-                    )
-                    assert latest_manual.status_code == 200
-                    manual_data = latest_manual.json()
-                    assert manual_data["id"] == manual_id
-                    assert manual_data["source"] == "manual_confirmation"
-                    assert manual_data["progress_percentage"] == 40.0
+                latest_manual = await client.get(
+                    f"/api/projects/{project_id}/activities/{activity_id}/progress/latest",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert latest_manual.status_code == 200
+                manual_data = latest_manual.json()
+                assert manual_data["id"] == manual_id
+                assert manual_data["source"] == "manual_confirmation"
+                assert manual_data["progress_percentage"] == 40.0
 
                 # Preserves existing authorization and cross-project isolation
                 assert (

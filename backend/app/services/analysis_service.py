@@ -33,7 +33,7 @@ from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import (
     ActivityNotFoundError,
     _get_project_or_404,
-    _verify_project_read_access,
+    _verify_project_owner,
 )
 from app.services.vision_providers import (
     BaseVisionProvider,
@@ -252,6 +252,10 @@ async def request_evidence_analysis(
     evidence = evidence_result.scalar_one_or_none()
     if evidence is None:
         raise EvidenceNotFoundError("Evidence record not found in this project.")
+    if evidence.uploaded_by_id != user.id:
+        raise ProjectPermissionError(
+            "You can only request analysis for your own evidence submissions."
+        )
 
     active_result = await db.execute(
         select(AnalysisJob).where(
@@ -654,8 +658,8 @@ async def list_project_analysis_jobs(
     user: User,
     evidence_id: int | None = None,
 ) -> list[AnalysisJob]:
-    """List analysis jobs for an owned or assigned project."""
-    await _verify_project_read_access(db, project_id, user)
+    """List analysis jobs for a project owned by the authenticated manager."""
+    await _verify_project_owner(db, project_id, user)
 
     query = select(AnalysisJob).where(AnalysisJob.project_id == project_id)
     if evidence_id is not None:
@@ -672,8 +676,8 @@ async def get_analysis_job(
     job_id: int,
     user: User,
 ) -> AnalysisJob:
-    """Get a single analysis job for an owned or assigned project."""
-    await _verify_project_read_access(db, project_id, user)
+    """Get a single analysis job for a project owned by the authenticated manager."""
+    await _verify_project_owner(db, project_id, user)
 
     result = await db.execute(
         select(AnalysisJob).where(
@@ -750,8 +754,8 @@ async def list_project_analysis_results(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[AnalysisResultResponse]:
-    """List persisted analysis results for an owned or assigned project."""
-    await _verify_project_read_access(db, project_id, user)
+    """List persisted analysis results for a project owned by the authenticated manager."""
+    await _verify_project_owner(db, project_id, user)
 
     if activity_id is not None:
         activity_exists = (
@@ -822,8 +826,8 @@ async def get_analysis_result(
     result_id: int,
     user: User,
 ) -> AnalysisResultResponse:
-    """Retrieve and validate one persisted analysis result for an accessible project."""
-    await _verify_project_read_access(db, project_id, user)
+    """Retrieve and validate one persisted analysis result for an owned project."""
+    await _verify_project_owner(db, project_id, user)
 
     row = (
         await db.execute(

@@ -33,7 +33,7 @@ from app.services.rag_retrieval_service import (
     RetrievedRagChunk,
     retrieve_relevant_documents,
 )
-from app.services.schedule_service import _verify_project_owner, _verify_project_read_access
+from app.services.schedule_service import _verify_project_owner
 
 _SECRET_PATTERN = re.compile(r"(AIza[0-9A-Za-z\-_]{10,}|https?://\S+|x-goog-api-key)", re.IGNORECASE)
 
@@ -278,8 +278,8 @@ async def get_delay_explanation(
     assessment_id: int,
     user: User,
 ) -> DelayExplanation:
-    """Return the latest stored delay explanation for an assessment inside an accessible project."""
-    await _verify_project_read_access(db, project_id, user)
+    """Return the latest stored delay explanation for an owned project's assessment."""
+    await _verify_project_owner(db, project_id, user)
     await _get_assessment_in_project(db, project_id, assessment_id)
 
     result = await db.execute(

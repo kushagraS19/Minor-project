@@ -211,8 +211,8 @@ async def list_activity_progress_history(
     user: User,
     source: ProgressSource | None = None,
 ) -> list[ProgressRecord]:
-    """List full progress history for an activity in chronological order."""
-    await _verify_project_read_access(db, project_id, user)
+    """List full progress history for an activity in a project owned by the manager."""
+    await _verify_project_owner(db, project_id, user)
     await _get_activity_in_project(db, project_id, activity_id)
 
     query = select(ProgressRecord).where(
@@ -234,7 +234,7 @@ async def get_latest_activity_progress(
     user: User,
 ) -> ProgressRecord:
     """Return latest manager-confirmed progress when present, else latest AI estimate."""
-    await _verify_project_read_access(db, project_id, user)
+    await _verify_project_owner(db, project_id, user)
     await _get_activity_in_project(db, project_id, activity_id)
 
     manual_result = await db.execute(

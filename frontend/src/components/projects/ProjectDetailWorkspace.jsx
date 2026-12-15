@@ -62,19 +62,22 @@ export function ProjectDetailWorkspace() {
     setLoading(true);
     setLoadError('');
     try {
-      const [projData, assignData] = await Promise.all([
-        fetchProjectDetail(projectId),
-        fetchProjectAssignments(projectId),
-      ]);
+      const projData = await fetchProjectDetail(projectId);
       setProject(projData);
-      setAssignments(Array.isArray(assignData) ? assignData : []);
 
       if (
         user?.role === 'project_manager' &&
         Number(projData.created_by_id) === Number(user.id)
       ) {
-        const engList = await fetchAvailableSiteEngineers();
+        const [assignData, engList] = await Promise.all([
+          fetchProjectAssignments(projectId),
+          fetchAvailableSiteEngineers(),
+        ]);
+        setAssignments(Array.isArray(assignData) ? assignData : []);
         setAvailableEngineers(Array.isArray(engList) ? engList : []);
+      } else {
+        setAssignments([]);
+        setAvailableEngineers([]);
       }
     } catch (error) {
       setLoadError(error.message || 'Unable to load project details.');
@@ -305,6 +308,7 @@ export function ProjectDetailWorkspace() {
 
       <ProjectScheduleSection project={project} isOwnerManager={isOwnerManager} />
 
+      {isOwnerManager && (
       <Panel>
         <PanelHeader
           title="Assigned Site Engineers"
@@ -405,6 +409,7 @@ export function ProjectDetailWorkspace() {
           )}
         </PanelBody>
       </Panel>
+      )}
 
       <ProjectFormModal
         open={editModalOpen}
