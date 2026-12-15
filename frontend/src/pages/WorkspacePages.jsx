@@ -1,5 +1,6 @@
 import { AnalysisWorkspace } from '../components/analysis/AnalysisWorkspace';
 import { ProjectManagerDashboard } from '../components/dashboard/ProjectManagerDashboard';
+import { DelaysWorkspace } from '../components/delays/DelaysWorkspace';
 import { EvidenceWorkspace } from '../components/evidence/EvidenceWorkspace';
 import { ProgressWorkspace } from '../components/progress/ProgressWorkspace';
 import { ProjectDetailWorkspace } from '../components/projects/ProjectDetailWorkspace';
@@ -31,28 +32,7 @@ export function ProgressPage() {
 }
 
 export function DelaysPage() {
-  return (
-    <WorkspaceModuleView
-      title="Delay Analysis"
-      subtitle="Rule-based schedule variance assessments and RAG-grounded diagnostic explanations."
-      actionLabel="Evaluate Delays"
-      filterPlaceholder="Filter by activity or delay status..."
-      columns={[
-        { key: 'activity', label: 'Activity' },
-        { key: 'expected_vs_actual', label: 'Expected / Actual' },
-        { key: 'status', label: 'Delay Status' },
-        { key: 'variance_days', label: 'Variance', align: 'right' },
-        { key: 'assessed_at', label: 'Assessed At', align: 'right' },
-      ]}
-      emptyTitle="No delay assessments loaded"
-      emptyDescription="Rule-based evaluations from /delay-assessments and grounded explanations will appear here once connected."
-      modalTitle="Evaluate Project Delays (Preview)"
-      modalFields={[
-        { name: 'project', label: 'Project', type: 'select', placeholder: 'Select project' },
-        { name: 'evaluation_date', label: 'Evaluation Date', type: 'date' },
-      ]}
-    />
-  );
+  return <DelaysWorkspace />;
 }
 
 export function ReportsPage() {

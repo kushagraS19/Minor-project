@@ -367,3 +367,50 @@ export async function confirmActivityProgress(projectId, activityId, payload) {
     body: payload,
   });
 }
+
+export async function fetchProjectDelayAssessments(projectId, filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.activityId) params.set('activity_id', String(filters.activityId));
+  if (filters.status) params.set('status', filters.status);
+  const query = params.toString();
+  return apiRequest(
+    `/api/projects/${projectId}/delay-assessments${query ? `?${query}` : ''}`
+  );
+}
+
+export async function evaluateProjectDelays(projectId, evaluationDate = null) {
+  return apiRequest(`/api/projects/${projectId}/delay-assessments/evaluate`, {
+    method: 'POST',
+    body: evaluationDate ? { evaluation_date: evaluationDate } : {},
+  });
+}
+
+export async function evaluateActivityDelay(projectId, activityId, evaluationDate = null) {
+  return apiRequest(
+    `/api/projects/${projectId}/activities/${activityId}/delay-assessment`,
+    {
+      method: 'POST',
+      body: evaluationDate ? { evaluation_date: evaluationDate } : {},
+    }
+  );
+}
+
+export async function fetchDelayExplanation(projectId, assessmentId) {
+  return apiRequest(
+    `/api/projects/${projectId}/delay-assessments/${assessmentId}/explanation`
+  );
+}
+
+export async function generateDelayExplanation(
+  projectId,
+  assessmentId,
+  { topK = 5, regenerate = false } = {}
+) {
+  return apiRequest(
+    `/api/projects/${projectId}/delay-assessments/${assessmentId}/explanation`,
+    {
+      method: 'POST',
+      body: { top_k: topK, regenerate },
+    }
+  );
+}
