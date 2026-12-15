@@ -233,20 +233,35 @@ async def get_latest_activity_progress(
     activity_id: int,
     user: User,
 ) -> ProgressRecord:
-    """Return the most recent progress record for an activity."""
+    """Return latest manager-confirmed progress when present, else latest AI estimate."""
     await _verify_project_read_access(db, project_id, user)
     await _get_activity_in_project(db, project_id, activity_id)
 
-    result = await db.execute(
+    manual_result = await db.execute(
         select(ProgressRecord)
         .where(
             ProgressRecord.project_id == project_id,
             ProgressRecord.activity_id == activity_id,
+            ProgressRecord.source == ProgressSource.MANUAL_CONFIRMATION.value,
         )
         .order_by(ProgressRecord.recorded_at.desc(), ProgressRecord.id.desc())
         .limit(1)
     )
-    record = result.scalar_one_or_none()
+    manual_record = manual_result.scalar_one_or_none()
+    if manual_record is not None:
+        return manual_record
+
+    ai_result = await db.execute(
+        select(ProgressRecord)
+        .where(
+            ProgressRecord.project_id == project_id,
+            ProgressRecord.activity_id == activity_id,
+            ProgressRecord.source == ProgressSource.AI_ESTIMATE.value,
+        )
+        .order_by(ProgressRecord.recorded_at.desc(), ProgressRecord.id.desc())
+        .limit(1)
+    )
+    record = ai_result.scalar_one_or_none()
     if record is None:
         raise ProgressRecordNotFoundError("No progress records found for this activity.")
     return record
