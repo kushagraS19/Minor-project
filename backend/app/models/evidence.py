@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Integer,
     String,
+    Text,
     func,
 )
 from sqlalchemy.orm import relationship
@@ -38,6 +39,10 @@ class Evidence(Base):
         CheckConstraint(
             "location_verification_status IN ('pending', 'verified', 'rejected', 'outside_geofence', 'unverified')",
             name="ck_evidences_location_status_valid",
+        ),
+        CheckConstraint(
+            "review_status IN ('pending', 'approved', 'flagged', 'reupload_requested')",
+            name="ck_evidences_review_status_valid",
         ),
         # Ensures the activity referenced by activity_id belongs to project_id
         ForeignKeyConstraint(
@@ -84,6 +89,21 @@ class Evidence(Base):
         server_default="unverified",
     )
     verified_at = Column(DateTime(timezone=True), nullable=True)
+    review_status = Column(
+        String(30),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+        index=True,
+    )
+    review_notes = Column(Text, nullable=True)
+    reviewed_by_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     project = relationship(
@@ -96,7 +116,12 @@ class Evidence(Base):
         back_populates="evidences",
         overlaps="evidences,project",
     )
-    uploaded_by = relationship("User", back_populates="evidences")
+    uploaded_by = relationship(
+        "User",
+        foreign_keys=[uploaded_by_id],
+        back_populates="evidences",
+    )
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
     analysis_jobs = relationship(
         "AnalysisJob",
         back_populates="evidence",
@@ -107,4 +132,11 @@ class Evidence(Base):
         "ProgressRecord",
         back_populates="evidence",
         passive_deletes=True,
+    )
+    review_events = relationship(
+        "EvidenceReviewEvent",
+        back_populates="evidence",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="EvidenceReviewEvent.id.asc()",
     )

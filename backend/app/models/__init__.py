@@ -5,6 +5,7 @@ from app.models.analysis_result import AnalysisResult
 from app.models.delay_assessment import DelayAssessment
 from app.models.delay_explanation import DelayExplanation
 from app.models.evidence import Evidence
+from app.models.evidence_review import EvidenceReviewEvent
 from app.models.milestone import Milestone
 from app.models.progress_record import ProgressRecord
 from app.models.progress_update import ProgressUpdate
@@ -30,5 +31,6 @@ __all__ = [
     "DelayAssessment",
     "DelayExplanation",
     "Evidence",
+    "EvidenceReviewEvent",
     "RagDocument",
 ]
