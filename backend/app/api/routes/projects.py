@@ -1,15 +1,21 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import require_project_manager, require_site_engineer
+from app.api.dependencies import (
+    get_current_user,
+    require_project_manager,
+    require_site_engineer,
+)
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.project import (
     ProjectAssignmentCreateRequest,
+    ProjectAssignmentDetailResponse,
     ProjectAssignmentResponse,
     ProjectCreateRequest,
     ProjectLocationUpdateRequest,
     ProjectResponse,
+    ProjectUpdateRequest,
 )
 from app.services.project_service import (
     AssignmentAlreadyExistsError,
@@ -18,11 +24,16 @@ from app.services.project_service import (
     InvalidEngineerRoleError,
     ProjectNotFoundError,
     ProjectPermissionError,
+    ProjectValidationError,
     assign_engineer_to_project,
     create_project,
+    delete_project,
+    get_project_by_id,
     list_assigned_projects,
     list_owned_projects,
+    list_project_assignments,
     remove_engineer_from_project,
+    update_project,
     update_project_location,
 )
 
@@ -62,6 +73,112 @@ async def get_assigned_projects(
     """List projects assigned to the authenticated site engineer."""
     projects = await list_assigned_projects(db, current_engineer.id)
     return [ProjectResponse.model_validate(project) for project in projects]
+
+
+@router.get("/{project_id}", response_model=ProjectResponse)
+async def get_project_detail(
+    project_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProjectResponse:
+    """Retrieve a single project for its owning manager or an assigned site engineer."""
+    try:
+        project = await get_project_by_id(db, project_id, current_user)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ProjectPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    return ProjectResponse.model_validate(project)
+
+
+@router.patch("/{project_id}", response_model=ProjectResponse)
+async def edit_project(
+    project_id: int,
+    project_data: ProjectUpdateRequest,
+    current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> ProjectResponse:
+    """Partially update editable fields of an owned project."""
+    try:
+        project = await update_project(
+            db,
+            project_id=project_id,
+            manager_id=current_manager.id,
+            project_data=project_data,
+        )
+    except ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ProjectPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except ProjectValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return ProjectResponse.model_validate(project)
+
+
+@router.delete("/{project_id}")
+async def remove_project(
+    project_id: int,
+    current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Delete an owned project and its dependent project records."""
+    try:
+        await delete_project(db, project_id=project_id, manager_id=current_manager.id)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ProjectPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    return {"detail": "Project deleted."}
+
+
+@router.get(
+    "/{project_id}/assignments",
+    response_model=list[ProjectAssignmentDetailResponse],
+)
+async def get_project_assignments(
+    project_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ProjectAssignmentDetailResponse]:
+    """List engineer assignments for an owned or assigned project."""
+    try:
+        assignments = await list_project_assignments(db, project_id, current_user)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ProjectPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    return [ProjectAssignmentDetailResponse.model_validate(item) for item in assignments]
 
 
 @router.post(
