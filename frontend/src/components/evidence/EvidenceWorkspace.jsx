@@ -138,6 +138,13 @@ export function EvidenceWorkspace() {
       const nextActivities = Array.isArray(actList) ? actList : [];
       setActivities(nextActivities);
       setSelectedActivityId((prev) => {
+        const paramActId = searchParams.get('activityId');
+        if (
+          paramActId &&
+          nextActivities.some((a) => String(a.id) === String(paramActId))
+        ) {
+          return String(paramActId);
+        }
         if (prev && nextActivities.some((a) => String(a.id) === String(prev))) {
           return prev;
         }
@@ -146,7 +153,7 @@ export function EvidenceWorkspace() {
     } catch (error) {
       setWorkspaceError(error.message || 'Unable to load project activities.');
     }
-  }, [isAuthenticated, selectedProjectId, isEngineer]);
+  }, [isAuthenticated, selectedProjectId, isEngineer, searchParams]);
 
   useEffect(() => {
     loadProjectDetails();
