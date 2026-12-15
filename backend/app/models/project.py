@@ -126,3 +126,17 @@ class Project(Base):
         passive_deletes=True,
         overlaps="activity,progress_records",
     )
+    rag_documents = relationship(
+        "RagDocument",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="activity,rag_documents",
+    )
+    delay_explanations = relationship(
+        "DelayExplanation",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="delay_assessment,delay_explanations",
+    )

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: SecretStr | None = None
     LLM_MODEL: str = "gemini-2.5-flash"
     EMBEDDING_MODEL: str = "gemini-embedding-001"
+    EMBEDDING_DIMENSION: int = Field(default=768, ge=128, le=3072)
     LLM_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0)
 
     model_config = SettingsConfigDict(
