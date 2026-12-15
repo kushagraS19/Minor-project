@@ -1,10 +1,21 @@
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.delay import DelayAssessmentResponse, DelayEvaluationRequest, DelayStatus
+from app.schemas.delay_explanation import (
+    DelayExplanationRequest,
+    DelayExplanationResponse,
+)
+from app.services.ai_factory import get_embedding_provider, get_llm_provider
+from app.services.ai_providers import BaseEmbeddingProvider, BaseLLMProvider
+from app.services.delay_explanation_service import (
+    DelayExplanationNotFoundError,
+    generate_delay_explanation,
+    get_delay_explanation,
+)
 from app.services.delay_service import (
     DelayAssessmentNotFoundError,
     assess_activity_delay,
@@ -18,10 +29,25 @@ from app.services.schedule_service import ActivityNotFoundError
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["Delay Detection"])
 
 
+def get_explanation_llm_provider() -> BaseLLMProvider:
+    """Dependency providing the configured LLM provider (overridable in tests)."""
+    return get_llm_provider()
+
+
+def get_explanation_embedding_provider() -> BaseEmbeddingProvider:
+    """Dependency providing the configured embedding provider (overridable in tests)."""
+    return get_embedding_provider()
+
+
 def _handle_delay_error(exc: Exception) -> HTTPException:
     if isinstance(
         exc,
-        (ProjectNotFoundError, ActivityNotFoundError, DelayAssessmentNotFoundError),
+        (
+            ProjectNotFoundError,
+            ActivityNotFoundError,
+            DelayAssessmentNotFoundError,
+            DelayExplanationNotFoundError,
+        ),
     ):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, ProjectPermissionError):
@@ -115,3 +141,72 @@ async def get_latest_delay_assessment(
         raise _handle_delay_error(exc) from exc
 
     return DelayAssessmentResponse.model_validate(assessment)
+
+
+@router.post(
+    "/delay-assessments/{assessment_id}/explanation",
+    response_model=DelayExplanationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_delay_explanation(
+    project_id: int,
+    assessment_id: int,
+    response: Response,
+    explanation_request: DelayExplanationRequest | None = Body(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    llm_provider: BaseLLMProvider = Depends(get_explanation_llm_provider),
+    embedding_provider: BaseEmbeddingProvider = Depends(get_explanation_embedding_provider),
+) -> DelayExplanationResponse:
+    """Generate a RAG-grounded explanation for an existing delay assessment (owning manager only)."""
+    top_k = explanation_request.top_k if explanation_request else 5
+    regenerate = explanation_request.regenerate if explanation_request else False
+    try:
+        explanation, created = await generate_delay_explanation(
+            db=db,
+            project_id=project_id,
+            assessment_id=assessment_id,
+            user=current_user,
+            top_k=top_k,
+            regenerate=regenerate,
+            llm_provider=llm_provider,
+            embedding_provider=embedding_provider,
+        )
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        DelayAssessmentNotFoundError,
+    ) as exc:
+        raise _handle_delay_error(exc) from exc
+
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    return DelayExplanationResponse.model_validate(explanation)
+
+
+@router.get(
+    "/delay-assessments/{assessment_id}/explanation",
+    response_model=DelayExplanationResponse,
+)
+async def view_delay_explanation(
+    project_id: int,
+    assessment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> DelayExplanationResponse:
+    """Retrieve the stored delay explanation (owning manager or assigned site engineer)."""
+    try:
+        explanation = await get_delay_explanation(
+            db=db,
+            project_id=project_id,
+            assessment_id=assessment_id,
+            user=current_user,
+        )
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        DelayAssessmentNotFoundError,
+        DelayExplanationNotFoundError,
+    ) as exc:
+        raise _handle_delay_error(exc) from exc
+
+    return DelayExplanationResponse.model_validate(explanation)
