@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = str(Path(__file__).resolve().parents[2] / "uploads")
     MAX_PHOTO_SIZE_MB: int = Field(default=10, gt=0)
     MAX_VIDEO_SIZE_MB: int = Field(default=50, gt=0)
+    MAX_GPS_ACCURACY_METERS: float = Field(default=100.0, gt=0)
+    CORS_ALLOW_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # AI / LLM and Embedding settings (optional; app starts without GEMINI_API_KEY)
     LLM_PROVIDER: str = "gemini"

@@ -223,6 +223,9 @@ def test_analysis_results_retrieval_filtering_pagination_and_authorization(
                     data={
                         "activity_id": str(a1_id),
                         "captured_at": datetime(2026, 2, 10, 9, 0, tzinfo=timezone.utc).isoformat(),
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("act1_full.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -244,6 +247,9 @@ def test_analysis_results_retrieval_filtering_pagination_and_authorization(
                     data={
                         "activity_id": str(a2_id),
                         "captured_at": datetime(2026, 2, 11, 9, 0, tzinfo=timezone.utc).isoformat(),
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("act2_partial.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -264,6 +270,9 @@ def test_analysis_results_retrieval_filtering_pagination_and_authorization(
                     data={
                         "activity_id": str(p2_a1_id),
                         "captured_at": datetime(2026, 2, 12, 9, 0, tzinfo=timezone.utc).isoformat(),
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("p2_photo.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )

@@ -32,7 +32,11 @@ class Evidence(Base):
             name="ck_evidences_distance_non_negative",
         ),
         CheckConstraint(
-            "location_verification_status IN ('pending', 'verified', 'outside_geofence', 'unverified')",
+            "gps_accuracy_meters IS NULL OR gps_accuracy_meters >= 0",
+            name="ck_evidences_gps_accuracy_non_negative",
+        ),
+        CheckConstraint(
+            "location_verification_status IN ('pending', 'verified', 'rejected', 'outside_geofence', 'unverified')",
             name="ck_evidences_location_status_valid",
         ),
         # Ensures the activity referenced by activity_id belongs to project_id
@@ -71,6 +75,7 @@ class Evidence(Base):
     uploaded_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
+    gps_accuracy_meters = Column(Float, nullable=True)
     distance_meters = Column(Float, nullable=True)
     location_verification_status = Column(
         String(50),
@@ -78,6 +83,7 @@ class Evidence(Base):
         default="unverified",
         server_default="unverified",
     )
+    verified_at = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     project = relationship(

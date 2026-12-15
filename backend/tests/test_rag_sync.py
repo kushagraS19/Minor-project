@@ -238,6 +238,7 @@ def test_automatic_rag_sync_across_all_source_mutations_and_pruning(monkeypatch)
                         "captured_at": datetime(2026, 3, 15, 9, 0, tzinfo=timezone.utc).isoformat(),
                         "latitude": "28.6140",
                         "longitude": "77.2091",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("site_pit.jpg", b"\xff\xd8\xff\xe0fake-jpeg-data", "image/jpeg")},
                 )

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
@@ -9,6 +9,7 @@ from app.api.dependencies import (
 from app.db.database import get_db
 from app.models.user import User
 from app.schemas.project import (
+    AssignedEngineerResponse,
     ProjectAssignmentCreateRequest,
     ProjectAssignmentDetailResponse,
     ProjectAssignmentResponse,
@@ -32,6 +33,7 @@ from app.services.project_service import (
     list_assigned_projects,
     list_owned_projects,
     list_project_assignments,
+    list_site_engineers,
     remove_engineer_from_project,
     update_project,
     update_project_location,
@@ -73,6 +75,17 @@ async def get_assigned_projects(
     """List projects assigned to the authenticated site engineer."""
     projects = await list_assigned_projects(db, current_engineer.id)
     return [ProjectResponse.model_validate(project) for project in projects]
+
+
+@router.get("/engineers", response_model=list[AssignedEngineerResponse])
+async def get_available_site_engineers(
+    search: str | None = Query(default=None, max_length=100),
+    _current_manager: User = Depends(require_project_manager),
+    db: AsyncSession = Depends(get_db),
+) -> list[AssignedEngineerResponse]:
+    """List registered site engineers so project managers can assign them safely."""
+    engineers = await list_site_engineers(db, search=search)
+    return [AssignedEngineerResponse.model_validate(eng) for eng in engineers]
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)

@@ -1,5 +1,6 @@
+/* Mobile-first CTA band (320px - 480px base) */
 .cta-section {
-  padding: 64px 0;
+  padding: 26px 0;
   background-color: var(--bg-ink);
   color: var(--text-on-ink);
   border-bottom: 1px solid var(--border-on-ink);
@@ -7,10 +8,9 @@
 
 .cta-panel {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
 }
 
 .cta-panel__copy {
@@ -22,21 +22,29 @@
 }
 
 .cta-panel__title {
-  margin-top: 12px;
-  font-size: clamp(30px, 3.8vw, 44px);
+  margin-top: 8px;
+  font-size: clamp(24px, 6.8vw, 30px);
+  line-height: 1.1;
   color: var(--text-on-ink);
 }
 
 .cta-panel__text {
-  margin: 14px 0 0;
-  font-size: 15.5px;
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
   color: var(--text-on-ink-muted);
 }
 
 .cta-panel__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cta-panel__actions .btn {
+  padding: 8px 10px;
+  font-size: 12.5px;
 }
 
 .cta-btn-outline {
@@ -49,30 +57,38 @@
   background-color: var(--bg-ink-elevated);
 }
 
-@media (max-width: 640px) {
+@media (min-width: 641px) {
   .cta-section {
-    padding: 36px 0;
+    padding: 52px 0;
   }
 
   .cta-panel {
-    gap: 20px;
-    align-items: flex-start;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 28px;
   }
 
   .cta-panel__title {
-    margin-top: 8px;
-    font-size: clamp(26px, 7.2vw, 32px);
-    line-height: 1.1;
+    margin-top: 12px;
+    font-size: clamp(30px, 3.8vw, 44px);
   }
 
   .cta-panel__text {
-    margin-top: 10px;
-    font-size: 14px;
-    line-height: 1.55;
+    margin-top: 12px;
+    font-size: 15.5px;
   }
 
   .cta-panel__actions {
-    gap: 8px;
-    justify-content: flex-start;
+    width: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .cta-panel__actions .btn {
+    padding: 9px 16px;
+    font-size: 13.5px;
   }
 }

@@ -10,6 +10,7 @@ import {
   EvidencePage,
   OverviewPage,
   ProgressPage,
+  ProjectDetailPage,
   ProjectsPage,
   ReportsPage,
 } from './pages/WorkspacePages';
@@ -25,6 +26,7 @@ export function App() {
         <Route path="/app" element={<AppLayout />}>
           <Route index element={<OverviewPage />} />
           <Route path="projects" element={<ProjectsPage />} />
+          <Route path="projects/:projectId" element={<ProjectDetailPage />} />
           <Route path="evidence" element={<EvidencePage />} />
           <Route path="analysis" element={<AnalysisPage />} />
           <Route path="progress" element={<ProgressPage />} />

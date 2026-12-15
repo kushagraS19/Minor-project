@@ -18,7 +18,9 @@ class EvidenceResponse(BaseModel):
     uploaded_at: datetime
     latitude: float | None
     longitude: float | None
+    gps_accuracy_meters: float | None = None
     distance_meters: float | None
     location_verification_status: str
+    verified_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)

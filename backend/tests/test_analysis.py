@@ -105,6 +105,7 @@ async def _setup_evidence(
             "captured_at": "2026-02-05T10:30:00Z",
             "latitude": "28.6139",
             "longitude": "77.2090",
+            "gps_accuracy_meters": "10.0",
         },
         files={"file": ("wall.jpg", b"jpeg-data", "image/jpeg")},
     )

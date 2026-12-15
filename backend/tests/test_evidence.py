@@ -61,6 +61,9 @@ async def _setup_project_and_activity(
             "name": f"Site Project {_unique_suffix()}",
             "planned_start_date": "2026-01-01",
             "planned_end_date": "2026-12-31",
+            "site_latitude": 28.6139,
+            "site_longitude": 77.2090,
+            "geofence_radius_meters": 200.0,
         },
     )
     assert proj_resp.status_code == 201
@@ -114,6 +117,7 @@ def test_photo_and_video_upload_listing_and_download(tmp_path, monkeypatch):
                         "captured_at": "2026-02-05T10:30:00Z",
                         "latitude": "28.6139",
                         "longitude": "77.2090",
+                        "gps_accuracy_meters": "12.0",
                     },
                     files={"file": ("../../site_photo.jpg", photo_bytes, "image/jpeg")},
                 )
@@ -128,7 +132,9 @@ def test_photo_and_video_upload_listing_and_download(tmp_path, monkeypatch):
                 assert photo_data["file_size"] == len(photo_bytes)
                 assert photo_data["latitude"] == 28.6139
                 assert photo_data["longitude"] == 77.2090
-                assert photo_data["location_verification_status"] == "unverified"
+                assert photo_data["gps_accuracy_meters"] == 12.0
+                assert photo_data["location_verification_status"] == "verified"
+                assert photo_data["verified_at"] is not None
                 assert "file_path" not in photo_data
 
                 video_resp = await client.post(
@@ -139,6 +145,7 @@ def test_photo_and_video_upload_listing_and_download(tmp_path, monkeypatch):
                         "captured_at": "2026-02-05T11:00:00Z",
                         "latitude": "28.6140",
                         "longitude": "77.2091",
+                        "gps_accuracy_meters": "15.0",
                     },
                     files={"file": ("walkthrough.mp4", video_bytes, "video/mp4")},
                 )
@@ -252,8 +259,9 @@ def test_invalid_file_type_size_and_coordinates_rejected(tmp_path, monkeypatch):
                     data={
                         "activity_id": str(activity_id),
                         "captured_at": "2026-02-05T10:30:00Z",
-                        "latitude": "28.6",
-                        "longitude": "77.2",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("huge.jpg", b"a" * (1024 * 1024 + 10), "image/jpeg")},
                 )
@@ -364,8 +372,9 @@ def test_evidence_permissions_cross_project_and_deletion(tmp_path, monkeypatch):
                     data={
                         "activity_id": str(p1_act_id),
                         "captured_at": "2026-02-05T10:30:00Z",
-                        "latitude": "28.6",
-                        "longitude": "77.2",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("valid.png", b"png-bytes", "image/png")},
                 )

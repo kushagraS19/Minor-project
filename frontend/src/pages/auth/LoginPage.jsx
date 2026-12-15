@@ -1,21 +1,24 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/auth/AuthLayout';
 import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/Input';
 import { PasswordInput } from '../../components/ui/PasswordInput';
+import { loginUser } from '../../services/apiClient';
 import { validateEmail, validatePassword } from '../../utils/authValidation';
 import './AuthPages.css';
 
 export function LoginPage() {
+  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [errors, setErrors] = useState({});
-  const [validatedPreview, setValidatedPreview] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   function clearFieldError(field) {
-    setValidatedPreview(false);
+    setSubmitError('');
     setErrors((prev) => {
       if (!prev[field]) return prev;
       const next = { ...prev };
@@ -24,7 +27,7 @@ export function LoginPage() {
     });
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     const nextErrors = {};
     const emailError = validateEmail(email);
@@ -34,12 +37,28 @@ export function LoginPage() {
     if (passwordError) nextErrors.password = passwordError;
 
     setErrors(nextErrors);
+    setSubmitError('');
     if (Object.keys(nextErrors).length > 0) {
-      setValidatedPreview(false);
       return;
     }
 
-    setValidatedPreview(true);
+    setSubmitting(true);
+    try {
+      const { user } = await loginUser({
+        email: email.trim(),
+        password,
+        rememberMe,
+      });
+      if (user?.role === 'site_engineer') {
+        navigate('/app/evidence');
+      } else {
+        navigate('/app/projects');
+      }
+    } catch (error) {
+      setSubmitError(error.message || 'Sign in failed. Verify your email and password.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -99,18 +118,14 @@ export function LoginPage() {
           </Link>
         </div>
 
-        <Button type="submit" variant="primary" className="auth-submit-btn">
-          Log in
+        <Button type="submit" variant="primary" className="auth-submit-btn" disabled={submitting}>
+          {submitting ? 'Signing in...' : 'Log in'}
         </Button>
 
-        {validatedPreview && (
-          <div className="auth-notice" role="status">
-            <strong>Form inputs validated (UI Preview)</strong>
-            <span>
-              Backend login is not connected yet. Inputs for{' '}
-              <span className="mono">{email.trim()}</span>
-              {rememberMe ? ' (remember session selected)' : ''} passed validation.
-            </span>
+        {submitError && (
+          <div className="auth-notice auth-notice--error" role="alert">
+            <strong>Authentication failed</strong>
+            <span>{submitError}</span>
           </div>
         )}
       </form>

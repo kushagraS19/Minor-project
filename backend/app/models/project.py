@@ -48,8 +48,8 @@ class Project(Base):
     geofence_radius_meters = Column(
         Float,
         nullable=False,
-        default=200.0,
-        server_default="200.0",
+        default=100.0,
+        server_default="100.0",
     )
     planned_start_date = Column(Date, nullable=False)
     planned_end_date = Column(Date, nullable=False)

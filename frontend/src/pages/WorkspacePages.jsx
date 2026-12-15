@@ -1,99 +1,23 @@
-import { Link } from 'react-router-dom';
-import { Badge } from '../components/ui/Badge';
-import { ArrowRightIcon } from '../components/ui/Icons';
-import { Panel, PanelBody, PanelHeader } from '../components/ui/Panel';
-import { APP_NAV_ITEMS } from '../config/appNavigation';
+import { ProjectManagerDashboard } from '../components/dashboard/ProjectManagerDashboard';
+import { EvidenceWorkspace } from '../components/evidence/EvidenceWorkspace';
+import { ProjectDetailWorkspace } from '../components/projects/ProjectDetailWorkspace';
+import { ProjectsWorkspace } from '../components/projects/ProjectsWorkspace';
 import { WorkspaceModuleView } from './WorkspaceModuleView';
 
 export function OverviewPage() {
-  const modules = APP_NAV_ITEMS.filter((item) => item.path !== '/app');
-
-  return (
-    <div className="module-view">
-      <Panel>
-        <PanelHeader
-          title="Workspace Foundation"
-          subtitle="Application shell ready for authentication and SiteSightAI backend integration."
-          actions={<Badge tone="blueprint">Frontend Shell Only</Badge>}
-        />
-        <PanelBody>
-          <div className="overview-grid">
-            {modules.map((item) => {
-              const IconComponent = item.icon;
-              return (
-                <article key={item.path} className="overview-module-card">
-                  <div>
-                    <div className="overview-module-card__head">
-                      <h3 className="overview-module-card__title">{item.label}</h3>
-                      <IconComponent size={16} />
-                    </div>
-                    <p className="overview-module-card__desc">{item.description}</p>
-                  </div>
-                  <Link to={item.path} className="overview-module-card__link">
-                    <span>Open {item.label}</span>
-                    <ArrowRightIcon size={13} />
-                  </Link>
-                </article>
-              );
-            })}
-          </div>
-        </PanelBody>
-      </Panel>
-    </div>
-  );
+  return <ProjectManagerDashboard />;
 }
 
 export function ProjectsPage() {
-  return (
-    <WorkspaceModuleView
-      title="Projects Directory"
-      subtitle="Owned construction projects and assigned field workspaces."
-      actionLabel="New Project"
-      filterPlaceholder="Search project name or site location..."
-      columns={[
-        { key: 'name', label: 'Project Name' },
-        { key: 'location', label: 'Site Location' },
-        { key: 'window', label: 'Planned Window' },
-        { key: 'status', label: 'Status' },
-        { key: 'geofence', label: 'Geofence', align: 'right' },
-      ]}
-      emptyTitle="No projects loaded"
-      emptyDescription="Project records from /api/projects will populate here once authentication and backend requests are wired."
-      modalTitle="Create Project (Preview)"
-      modalFields={[
-        { name: 'name', label: 'Project Name', placeholder: 'e.g. Northgate Block C' },
-        { name: 'location', label: 'Location', placeholder: 'City or site address' },
-        { name: 'planned_start_date', label: 'Planned Start Date', type: 'date' },
-        { name: 'planned_end_date', label: 'Planned End Date', type: 'date' },
-      ]}
-    />
-  );
+  return <ProjectsWorkspace />;
+}
+
+export function ProjectDetailPage() {
+  return <ProjectDetailWorkspace />;
 }
 
 export function EvidencePage() {
-  return (
-    <WorkspaceModuleView
-      title="Construction Evidence"
-      subtitle="Submitted site photos, inspection videos, and Haversine GPS verification status."
-      actionLabel="Upload Evidence"
-      filterPlaceholder="Search filename or activity..."
-      columns={[
-        { key: 'original_filename', label: 'Media File' },
-        { key: 'activity', label: 'Activity' },
-        { key: 'media_type', label: 'Type' },
-        { key: 'location_verification_status', label: 'GPS Status' },
-        { key: 'captured_at', label: 'Captured At', align: 'right' },
-      ]}
-      emptyTitle="No evidence submissions loaded"
-      emptyDescription="Site evidence items from /api/projects/{id}/evidence will appear here after backend connection."
-      modalTitle="Upload Site Evidence (Preview)"
-      modalFields={[
-        { name: 'activity', label: 'Activity', type: 'select', placeholder: 'Select activity' },
-        { name: 'captured_at', label: 'Captured Timestamp', type: 'datetime-local' },
-        { name: 'coordinates', label: 'GPS Coordinates', placeholder: 'Latitude, Longitude' },
-      ]}
-    />
-  );
+  return <EvidenceWorkspace />;
 }
 
 export function AnalysisPage() {
