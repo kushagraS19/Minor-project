@@ -454,6 +454,7 @@ async def list_project_evidence(
     user: User,
     activity_id: int | None = None,
     location_verification_status: str | None = None,
+    review_status: str | None = None,
 ) -> list[Evidence]:
     """List evidence records for an owned or assigned project."""
     await _verify_project_read_access(db, project_id, user)
@@ -467,6 +468,8 @@ async def list_project_evidence(
         query = query.where(
             Evidence.location_verification_status == location_verification_status
         )
+    if review_status is not None:
+        query = query.where(Evidence.review_status == review_status)
     query = query.order_by(Evidence.id.asc())
 
     result = await db.execute(query)

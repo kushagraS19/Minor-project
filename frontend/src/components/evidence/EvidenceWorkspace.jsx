@@ -48,6 +48,8 @@ export function EvidenceWorkspace() {
 
   const cameraInputRef = useRef(null);
   const fileInputRef = useRef(null);
+  const uploadPanelRef = useRef(null);
+  const pendingActivityRef = useRef(null);
 
   const [projects, setProjects] = useState([]);
   const [selectedProjectId, setSelectedProjectId] = useState(
@@ -138,6 +140,14 @@ export function EvidenceWorkspace() {
       const nextActivities = Array.isArray(actList) ? actList : [];
       setActivities(nextActivities);
       setSelectedActivityId((prev) => {
+        const pendingId = pendingActivityRef.current;
+        pendingActivityRef.current = null;
+        if (
+          pendingId &&
+          nextActivities.some((a) => String(a.id) === String(pendingId))
+        ) {
+          return String(pendingId);
+        }
         const paramActId = searchParams.get('activityId');
         if (
           paramActId &&
@@ -411,6 +421,7 @@ export function EvidenceWorkspace() {
       )}
 
       {isEngineer && (
+        <div ref={uploadPanelRef}>
         <Panel>
           <PanelHeader
             title="Geofenced Evidence Submission"
@@ -712,12 +723,26 @@ export function EvidenceWorkspace() {
           )}
           </PanelBody>
         </Panel>
+        </div>
       )}
 
       <EvidenceGallerySection
         projects={projects}
         user={user}
         refreshTrigger={galleryRefreshKey}
+        onRequestReplacementUpload={(evidence) => {
+          pendingActivityRef.current = evidence.activity_id;
+          setSubmissionOutcome(null);
+          if (String(selectedProjectId) === String(evidence.project_id)) {
+            if (activities.some((a) => String(a.id) === String(evidence.activity_id))) {
+              setSelectedActivityId(String(evidence.activity_id));
+              pendingActivityRef.current = null;
+            }
+          } else {
+            setSelectedProjectId(String(evidence.project_id));
+          }
+          uploadPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
       />
     </div>
   );

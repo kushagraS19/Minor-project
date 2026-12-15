@@ -146,3 +146,9 @@ class Project(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    evidence_review_events = relationship(
+        "EvidenceReviewEvent",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

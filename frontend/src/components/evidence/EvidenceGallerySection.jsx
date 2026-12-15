@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   fetchEvidenceMediaBlob,
+  fetchEvidenceReviews,
   fetchProjectActivities,
   fetchProjectAssignments,
   fetchProjectEvidence,
+  reassignEvidenceActivity,
   requestEvidenceAnalysis,
+  reviewEvidence,
 } from '../../services/apiClient';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { PinIcon } from '../ui/Icons';
-import { SelectInput } from '../ui/Input';
+import { SelectInput, TextArea } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { Panel, PanelBody, PanelHeader } from '../ui/Panel';
 import './EvidenceGallerySection.css';
@@ -45,6 +48,20 @@ function verificationLabel(rawStatus) {
   if (normalized === 'verified') return 'Verified';
   if (normalized === 'rejected') return 'Rejected';
   return 'Unverified';
+}
+
+function reviewStatusTone(rawStatus) {
+  if (rawStatus === 'approved') return 'on_track';
+  if (rawStatus === 'flagged') return 'delayed';
+  if (rawStatus === 'reupload_requested') return 'at_risk';
+  return 'neutral';
+}
+
+function reviewStatusLabel(rawStatus) {
+  if (rawStatus === 'approved') return 'Approved';
+  if (rawStatus === 'flagged') return 'Flagged';
+  if (rawStatus === 'reupload_requested') return 'Re-upload Requested';
+  return 'Pending Review';
 }
 
 function AuthenticatedMedia({
@@ -162,6 +179,7 @@ export function EvidenceGallerySection({
   projects = [],
   user,
   refreshTrigger = 0,
+  onRequestReplacementUpload = null,
 }) {
   const isEngineer = user?.role === 'site_engineer';
 
@@ -169,6 +187,7 @@ export function EvidenceGallerySection({
   const [filterActivityId, setFilterActivityId] = useState('all');
   const [filterEngineerId, setFilterEngineerId] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [filterReviewStatus, setFilterReviewStatus] = useState('all');
 
   const [items, setItems] = useState([]);
   const [activitiesById, setActivitiesById] = useState({});
@@ -178,6 +197,17 @@ export function EvidenceGallerySection({
   const [selectedEvidence, setSelectedEvidence] = useState(null);
   const [analysisStatus, setAnalysisStatus] = useState(null);
   const [requestingAnalysis, setRequestingAnalysis] = useState(false);
+
+  // Review workflow state
+  const [reviewData, setReviewData] = useState(null);
+  const [loadingReview, setLoadingReview] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const [reviewNotes, setReviewNotes] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reassignActivityId, setReassignActivityId] = useState('');
+  const [reassignNotes, setReassignNotes] = useState('');
+  const [submittingReassign, setSubmittingReassign] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState('');
 
   const projectsById = useMemo(() => {
     const map = {};
@@ -328,9 +358,15 @@ export function EvidenceGallerySection({
       ) {
         return false;
       }
+      if (
+        filterReviewStatus !== 'all' &&
+        (item.review_status || 'pending') !== filterReviewStatus
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [items, filterProjectId, filterActivityId, filterEngineerId, filterStatus]);
+  }, [items, filterProjectId, filterActivityId, filterEngineerId, filterStatus, filterReviewStatus]);
 
   const statusCounts = useMemo(() => {
     const counts = { all: items.length, verified: 0, rejected: 0, unverified: 0 };
@@ -352,10 +388,110 @@ export function EvidenceGallerySection({
     return activitiesById[activityId]?.name || `Activity #${activityId}`;
   }
 
+  async function loadReviewDetails(projectId, evidenceId) {
+    setLoadingReview(true);
+    setReviewError('');
+    try {
+      const data = await fetchEvidenceReviews(projectId, evidenceId);
+      setReviewData(data);
+      if (data?.evidence) {
+        setSelectedEvidence(data.evidence);
+        setReviewNotes(data.evidence.review_notes || '');
+        setReassignActivityId(String(data.evidence.activity_id || ''));
+        setItems((prev) =>
+          prev.map((ev) => (ev.id === data.evidence.id ? data.evidence : ev))
+        );
+      }
+    } catch (err) {
+      setReviewError(err.message || 'Unable to load review history.');
+    } finally {
+      setLoadingReview(false);
+    }
+  }
+
   function openEvidenceDetail(item) {
     setAnalysisStatus(null);
+    setReviewNotice('');
+    setReviewError('');
+    setReassignNotes('');
+    setReviewData(null);
     setSelectedEvidence(item);
+    setReviewNotes(item.review_notes || '');
+    setReassignActivityId(String(item.activity_id || ''));
+    loadReviewDetails(item.project_id, item.id);
   }
+
+  async function handleReviewDecision(nextStatus) {
+    if (!selectedEvidence || submittingReview) return;
+    setSubmittingReview(true);
+    setReviewError('');
+    setReviewNotice('');
+    try {
+      const res = await reviewEvidence(selectedEvidence.project_id, selectedEvidence.id, {
+        reviewStatus: nextStatus,
+        reviewNotes: reviewNotes.trim(),
+      });
+      if (res?.evidence) {
+        setSelectedEvidence(res.evidence);
+        setItems((prev) =>
+          prev.map((ev) => (ev.id === res.evidence.id ? res.evidence : ev))
+        );
+      }
+      setReviewNotice(`Evidence marked as ${reviewStatusLabel(nextStatus)}.`);
+      await loadReviewDetails(selectedEvidence.project_id, selectedEvidence.id);
+    } catch (err) {
+      setReviewError(err.message || 'Unable to update evidence review.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  }
+
+  async function handleReassignActivity() {
+    if (!selectedEvidence || !reassignActivityId || submittingReassign) return;
+    if (String(reassignActivityId) === String(selectedEvidence.activity_id)) {
+      setReviewError('Select a different activity before reassigning.');
+      return;
+    }
+    setSubmittingReassign(true);
+    setReviewError('');
+    setReviewNotice('');
+    try {
+      const res = await reassignEvidenceActivity(
+        selectedEvidence.project_id,
+        selectedEvidence.id,
+        {
+          activityId: Number(reassignActivityId),
+          notes: reassignNotes.trim(),
+        }
+      );
+      if (res?.evidence) {
+        setSelectedEvidence(res.evidence);
+        setItems((prev) =>
+          prev.map((ev) => (ev.id === res.evidence.id ? res.evidence : ev))
+        );
+      }
+      setReassignNotes('');
+      setReviewNotice(`Evidence reassigned to ${getActivityName(Number(reassignActivityId))}.`);
+      await loadReviewDetails(selectedEvidence.project_id, selectedEvidence.id);
+    } catch (err) {
+      setReviewError(err.message || 'Unable to reassign evidence activity.');
+    } finally {
+      setSubmittingReassign(false);
+    }
+  }
+
+  const selectedProjectActivities = useMemo(() => {
+    if (!selectedEvidence) return [];
+    return Object.values(activitiesById)
+      .filter((act) => Number(act.project_id) === Number(selectedEvidence.project_id))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [activitiesById, selectedEvidence]);
+
+  const isSelectedOwnerManager = Boolean(
+    selectedEvidence &&
+      user?.role === 'project_manager' &&
+      Number(projectsById[selectedEvidence.project_id]?.created_by_id) === Number(user?.id)
+  );
 
   async function handleEngineerRequestAnalysis(item) {
     if (!item) return;
@@ -458,6 +594,18 @@ export function EvidenceGallerySection({
             <option value="rejected">Rejected ({statusCounts.rejected})</option>
             <option value="unverified">Unverified ({statusCounts.unverified})</option>
           </SelectInput>
+
+          <SelectInput
+            label="Review"
+            value={filterReviewStatus}
+            onChange={(event) => setFilterReviewStatus(event.target.value)}
+          >
+            <option value="all">All Reviews</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+            <option value="flagged">Flagged</option>
+            <option value="reupload_requested">Re-upload Requested</option>
+          </SelectInput>
         </div>
 
         {loadError && (
@@ -522,6 +670,15 @@ export function EvidenceGallerySection({
                       {getActivityName(item.activity_id)}
                     </span>
 
+                    <div className="ev-gallery-card__review-row">
+                      <Badge tone={reviewStatusTone(item.review_status)}>
+                        {reviewStatusLabel(item.review_status)}
+                      </Badge>
+                      {item.review_notes && (
+                        <span className="ev-gallery-card__note-flag mono">Feedback</span>
+                      )}
+                    </div>
+
                     <div className="ev-gallery-card__footer mono">
                       <span>{getEngineerName(item.uploaded_by_id)}</span>
                       <span>
@@ -549,14 +706,31 @@ export function EvidenceGallerySection({
         footer={
           <>
             {isEngineer && selectedEvidence && (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={requestingAnalysis}
-                onClick={() => handleEngineerRequestAnalysis(selectedEvidence)}
-              >
-                {requestingAnalysis ? 'Requesting...' : 'Request Analysis'}
-              </Button>
+              <>
+                {(selectedEvidence.review_status === 'flagged' ||
+                  selectedEvidence.review_status === 'reupload_requested') &&
+                  onRequestReplacementUpload && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        const target = selectedEvidence;
+                        setSelectedEvidence(null);
+                        onRequestReplacementUpload(target);
+                      }}
+                    >
+                      Upload Replacement
+                    </Button>
+                  )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={requestingAnalysis}
+                  onClick={() => handleEngineerRequestAnalysis(selectedEvidence)}
+                >
+                  {requestingAnalysis ? 'Requesting...' : 'Request Analysis'}
+                </Button>
+              </>
             )}
             <Button variant="secondary" size="sm" onClick={() => setSelectedEvidence(null)}>
               Close
@@ -654,6 +828,169 @@ export function EvidenceGallerySection({
                   · {formatBytes(selectedEvidence.file_size)}
                 </span>
               </div>
+            </div>
+
+            {/* Review Feedback Summary */}
+            <div className="ev-review-box">
+              <div className="ev-review-box__head">
+                <div>
+                  <span className="evidence-site-summary__label">Manager Review</span>
+                  <strong>{reviewStatusLabel(selectedEvidence.review_status)}</strong>
+                </div>
+                <Badge tone={reviewStatusTone(selectedEvidence.review_status)}>
+                  {reviewStatusLabel(selectedEvidence.review_status)}
+                </Badge>
+              </div>
+              {selectedEvidence.review_notes && (
+                <p className="ev-review-box__notes">{selectedEvidence.review_notes}</p>
+              )}
+              {selectedEvidence.reviewed_at && (
+                <span className="ev-review-box__meta mono">
+                  Last reviewed: {formatTimestamp(selectedEvidence.reviewed_at)}
+                </span>
+              )}
+            </div>
+
+            {/* Advisory AI Mismatch Warning (Manager only) */}
+            {reviewData?.ai_advisory?.has_analysis && (
+              <div
+                className={`ev-advisory-box ${
+                  reviewData.ai_advisory.mismatch_detected ? 'ev-advisory-box--warn' : ''
+                }`}
+              >
+                <div className="ev-advisory-box__head">
+                  <span className="mono">
+                    {reviewData.ai_advisory.mismatch_detected
+                      ? 'Advisory AI Mismatch Warning'
+                      : 'Advisory AI Check'}
+                  </span>
+                  <Badge
+                    tone={reviewData.ai_advisory.mismatch_detected ? 'at_risk' : 'neutral'}
+                  >
+                    Advisory Only
+                  </Badge>
+                </div>
+                <p className="ev-advisory-box__text">{reviewData.ai_advisory.advisory_note}</p>
+              </div>
+            )}
+
+            {reviewNotice && (
+              <div className="evidence-alert evidence-alert--at_risk" role="status">
+                <span>{reviewNotice}</span>
+              </div>
+            )}
+            {reviewError && (
+              <div className="evidence-alert evidence-alert--delayed" role="alert">
+                <span>{reviewError}</span>
+              </div>
+            )}
+
+            {/* Manager Review & Reassignment Controls */}
+            {isSelectedOwnerManager && (
+              <div className="ev-review-controls">
+                <TextArea
+                  label="Review Notes (visible to engineer)"
+                  rows={2}
+                  maxLength={2000}
+                  placeholder="Add verification notes or re-upload instructions..."
+                  value={reviewNotes}
+                  onChange={(event) => setReviewNotes(event.target.value)}
+                />
+                <div className="ev-review-actions">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={submittingReview}
+                    onClick={() => handleReviewDecision('approved')}
+                  >
+                    Approve
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={submittingReview}
+                    onClick={() => handleReviewDecision('flagged')}
+                  >
+                    Flag
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={submittingReview}
+                    onClick={() => handleReviewDecision('reupload_requested')}
+                  >
+                    Request Re-upload
+                  </Button>
+                </div>
+
+                {selectedProjectActivities.length > 1 && (
+                  <div className="ev-reassign-box">
+                    <SelectInput
+                      label="Reassign Activity (same project)"
+                      value={reassignActivityId}
+                      onChange={(event) => setReassignActivityId(event.target.value)}
+                    >
+                      {selectedProjectActivities.map((act) => (
+                        <option key={act.id} value={String(act.id)}>
+                          {act.name}
+                        </option>
+                      ))}
+                    </SelectInput>
+                    <TextArea
+                      label="Reassignment Reason (optional)"
+                      rows={1}
+                      maxLength={500}
+                      placeholder="Reason for moving evidence to another activity..."
+                      value={reassignNotes}
+                      onChange={(event) => setReassignNotes(event.target.value)}
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={
+                        submittingReassign ||
+                        !reassignActivityId ||
+                        String(reassignActivityId) === String(selectedEvidence.activity_id)
+                      }
+                      onClick={handleReassignActivity}
+                    >
+                      {submittingReassign ? 'Reassigning...' : 'Reassign Activity'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Review Audit History */}
+            <div className="ev-review-history">
+              <span className="evidence-site-summary__label">
+                Review &amp; Audit History
+              </span>
+              {loadingReview ? (
+                <p className="ev-review-history__empty">Loading review history...</p>
+              ) : !reviewData?.history?.length ? (
+                <p className="ev-review-history__empty">No review actions recorded yet.</p>
+              ) : (
+                <ul className="ev-review-history__list">
+                  {reviewData.history.map((ev) => (
+                    <li key={ev.id} className="ev-review-history__item">
+                      <div className="ev-review-history__top">
+                        <strong>
+                          {ev.action_type === 'reassign_activity'
+                            ? `Reassigned: ${getActivityName(ev.previous_activity_id)} → ${getActivityName(ev.new_activity_id)}`
+                            : `Status: ${reviewStatusLabel(ev.previous_review_status)} → ${reviewStatusLabel(ev.new_review_status)}`}
+                        </strong>
+                        <span className="mono">{formatTimestamp(ev.created_at)}</span>
+                      </div>
+                      {ev.notes && <p className="ev-review-history__notes">{ev.notes}</p>}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         )}

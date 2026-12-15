@@ -58,6 +58,7 @@ class User(Base):
     )
     evidences = relationship(
         "Evidence",
+        foreign_keys="Evidence.uploaded_by_id",
         back_populates="uploaded_by",
         cascade="all, delete-orphan",
         passive_deletes=True,

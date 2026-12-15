@@ -355,6 +355,9 @@ export async function fetchProjectEvidence(projectId, filters = {}) {
   if (filters.locationVerificationStatus) {
     params.set('location_verification_status', filters.locationVerificationStatus);
   }
+  if (filters.reviewStatus) {
+    params.set('review_status', filters.reviewStatus);
+  }
   const query = params.toString();
   return apiRequest(`/api/projects/${projectId}/evidence${query ? `?${query}` : ''}`);
 }
@@ -368,6 +371,41 @@ export async function uploadGeofencedEvidence(projectId, formData) {
 
 export async function fetchEvidenceDetail(projectId, evidenceId) {
   return apiRequest(`/api/projects/${projectId}/evidence/${evidenceId}`);
+}
+
+export async function fetchEvidenceReviews(projectId, evidenceId) {
+  return apiRequest(`/api/projects/${projectId}/evidence/${evidenceId}/reviews`);
+}
+
+export async function reviewEvidence(
+  projectId,
+  evidenceId,
+  { reviewStatus, reviewNotes = '' }
+) {
+  return apiRequest(`/api/projects/${projectId}/evidence/${evidenceId}/review`, {
+    method: 'POST',
+    body: {
+      review_status: reviewStatus,
+      review_notes: reviewNotes || null,
+    },
+  });
+}
+
+export async function reassignEvidenceActivity(
+  projectId,
+  evidenceId,
+  { activityId, notes = '' }
+) {
+  return apiRequest(
+    `/api/projects/${projectId}/evidence/${evidenceId}/reassign-activity`,
+    {
+      method: 'POST',
+      body: {
+        activity_id: Number(activityId),
+        notes: notes || null,
+      },
+    }
+  );
 }
 
 export async function fetchEvidenceMediaBlob(projectId, evidenceId, signal) {
