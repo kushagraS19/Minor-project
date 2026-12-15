@@ -102,6 +102,7 @@ async def _setup_project_activity_and_evidence(
             "captured_at": "2026-02-05T10:30:00Z",
             "latitude": "28.6139",
             "longitude": "77.2090",
+            "gps_accuracy_meters": "10.0",
         },
         files={"file": ("plaster.jpg", b"jpeg-bytes", "image/jpeg")},
     )

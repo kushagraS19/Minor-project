@@ -1,4 +1,6 @@
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import logging
 import math
 from pathlib import Path
 import uuid
@@ -42,6 +44,7 @@ CANONICAL_MIME_TYPES = {
 
 CHUNK_SIZE = 64 * 1024  # 64 KB
 EARTH_RADIUS_METERS = 6_371_000.0
+logger = logging.getLogger(__name__)
 
 
 class ActivityNotInProjectError(Exception):
@@ -58,6 +61,71 @@ class InvalidEvidenceFileError(Exception):
 
 class EvidenceFileTooLargeError(Exception):
     """Raised when the uploaded file exceeds the configured size limit."""
+
+
+class GeofenceVerificationError(Exception):
+    """Raised when evidence submission fails authoritative geofence/GPS verification."""
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        verification_status: str,
+        error_code: str,
+        message: str,
+        project_id: int,
+        activity_id: int,
+        latitude: float | None,
+        longitude: float | None,
+        gps_accuracy_meters: float | None,
+        distance_meters: float | None,
+        geofence_radius_meters: float | None,
+        verified_at: datetime,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.verification_status = verification_status
+        self.error_code = error_code
+        self.message = message
+        self.project_id = project_id
+        self.activity_id = activity_id
+        self.latitude = latitude
+        self.longitude = longitude
+        self.gps_accuracy_meters = gps_accuracy_meters
+        self.distance_meters = distance_meters
+        self.geofence_radius_meters = geofence_radius_meters
+        self.verified_at = verified_at
+
+    def to_detail_dict(self) -> dict[str, object]:
+        """Return structured audit metadata for rejected/unverified submissions."""
+        return {
+            "message": self.message,
+            "verification_status": self.verification_status,
+            "error_code": self.error_code,
+            "project_id": self.project_id,
+            "activity_id": self.activity_id,
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "gps_accuracy_meters": self.gps_accuracy_meters,
+            "distance_meters": self.distance_meters,
+            "geofence_radius_meters": self.geofence_radius_meters,
+            "verified_at": self.verified_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
+class LocationVerificationResult:
+    """Authoritative geofence and GPS accuracy verification outcome."""
+
+    latitude: float | None
+    longitude: float | None
+    gps_accuracy_meters: float | None
+    distance_meters: float | None
+    status: str
+    verified_at: datetime
+    reason: str
+    error_code: str | None = None
+    http_status: int = 200
 
 
 def calculate_haversine_distance_meters(
@@ -84,19 +152,78 @@ def verify_evidence_location(
     project: Project,
     latitude: float | None,
     longitude: float | None,
-) -> tuple[float | None, float | None, float | None, str]:
-    """Compare submitted GPS coordinates against project geofence settings."""
+    gps_accuracy_meters: float | None = None,
+) -> LocationVerificationResult:
+    """Evaluate submitted GPS coordinates and accuracy against the project geofence."""
+    verified_at = datetime.now(timezone.utc)
     stored_lat = latitude if (latitude is not None and math.isfinite(latitude)) else None
     stored_lon = longitude if (longitude is not None and math.isfinite(longitude)) else None
-
-    if stored_lat is None or stored_lon is None:
-        return stored_lat, stored_lon, None, "unverified"
-
-    if not (-90.0 <= stored_lat <= 90.0) or not (-180.0 <= stored_lon <= 180.0):
-        return stored_lat, stored_lon, None, "unverified"
+    stored_acc = (
+        round(gps_accuracy_meters, 2)
+        if (gps_accuracy_meters is not None and math.isfinite(gps_accuracy_meters))
+        else None
+    )
 
     if project.site_latitude is None or project.site_longitude is None:
-        return stored_lat, stored_lon, None, "unverified"
+        return LocationVerificationResult(
+            latitude=stored_lat,
+            longitude=stored_lon,
+            gps_accuracy_meters=stored_acc,
+            distance_meters=None,
+            status="unverified",
+            verified_at=verified_at,
+            reason=(
+                "Project site location is not configured yet. Ask the project manager "
+                "to configure the site pin and geofence radius before submitting evidence."
+            ),
+            error_code="site_location_not_configured",
+            http_status=400,
+        )
+
+    if stored_lat is None or stored_lon is None:
+        return LocationVerificationResult(
+            latitude=stored_lat,
+            longitude=stored_lon,
+            gps_accuracy_meters=stored_acc,
+            distance_meters=None,
+            status="unverified",
+            verified_at=verified_at,
+            reason=(
+                "GPS coordinates are unavailable or location permission was denied. "
+                "Enable device location services and try again."
+            ),
+            error_code="gps_unavailable",
+            http_status=422,
+        )
+
+    if not (-90.0 <= stored_lat <= 90.0) or not (-180.0 <= stored_lon <= 180.0):
+        return LocationVerificationResult(
+            latitude=stored_lat,
+            longitude=stored_lon,
+            gps_accuracy_meters=stored_acc,
+            distance_meters=None,
+            status="unverified",
+            verified_at=verified_at,
+            reason="Submitted GPS coordinates are outside valid latitude/longitude bounds.",
+            error_code="invalid_coordinates",
+            http_status=422,
+        )
+
+    if stored_acc is None or stored_acc < 0:
+        return LocationVerificationResult(
+            latitude=stored_lat,
+            longitude=stored_lon,
+            gps_accuracy_meters=stored_acc,
+            distance_meters=None,
+            status="unverified",
+            verified_at=verified_at,
+            reason=(
+                "Reported GPS accuracy is missing or invalid. Wait for a complete "
+                "device GPS fix and submit again."
+            ),
+            error_code="gps_accuracy_missing",
+            http_status=422,
+        )
 
     distance = calculate_haversine_distance_meters(
         project.site_latitude,
@@ -104,9 +231,55 @@ def verify_evidence_location(
         stored_lat,
         stored_lon,
     )
-    if distance <= project.geofence_radius_meters:
-        return stored_lat, stored_lon, distance, "verified"
-    return stored_lat, stored_lon, distance, "outside_geofence"
+    radius = float(project.geofence_radius_meters)
+
+    if distance - stored_acc > radius:
+        return LocationVerificationResult(
+            latitude=stored_lat,
+            longitude=stored_lon,
+            gps_accuracy_meters=stored_acc,
+            distance_meters=distance,
+            status="rejected",
+            verified_at=verified_at,
+            reason=(
+                f"Location is reliably outside the {radius:.0f}m site geofence "
+                f"({distance:.1f}m from site center, ±{stored_acc:.0f}m GPS accuracy)."
+            ),
+            error_code="outside_geofence",
+            http_status=403,
+        )
+
+    if stored_acc > settings.MAX_GPS_ACCURACY_METERS or (distance + stored_acc) > radius:
+        return LocationVerificationResult(
+            latitude=stored_lat,
+            longitude=stored_lon,
+            gps_accuracy_meters=stored_acc,
+            distance_meters=distance,
+            status="unverified",
+            verified_at=verified_at,
+            reason=(
+                f"GPS accuracy (±{stored_acc:.0f}m at {distance:.1f}m from site center) "
+                f"is too poor to verify you are within the {radius:.0f}m geofence. "
+                "Move to a clearer area or closer to the site center and take another reading."
+            ),
+            error_code="gps_accuracy_insufficient",
+            http_status=422,
+        )
+
+    return LocationVerificationResult(
+        latitude=stored_lat,
+        longitude=stored_lon,
+        gps_accuracy_meters=stored_acc,
+        distance_meters=distance,
+        status="verified",
+        verified_at=verified_at,
+        reason=(
+            f"Verified within {radius:.0f}m geofence "
+            f"({distance:.1f}m from site center, ±{stored_acc:.0f}m accuracy)."
+        ),
+        error_code=None,
+        http_status=200,
+    )
 
 
 def _validate_media_file(file: UploadFile) -> tuple[str, str, str, int, str]:
@@ -184,8 +357,9 @@ async def upload_evidence(
     captured_at: datetime,
     latitude: float | None,
     longitude: float | None,
+    gps_accuracy_meters: float | None = None,
 ) -> Evidence:
-    """Validate permissions, activity, and file, verify location, and save evidence."""
+    """Validate permissions, activity, geofence accuracy, and file, then save evidence."""
     if user.role != UserRole.SITE_ENGINEER.value:
         raise ProjectPermissionError("Only assigned site engineers can upload evidence.")
 
@@ -210,9 +384,36 @@ async def upload_evidence(
         raise ActivityNotInProjectError("Activity not found in this project.")
 
     media_type, extension, mime_type, max_bytes, original_filename = _validate_media_file(file)
-    stored_lat, stored_lon, distance_meters, verification_status = verify_evidence_location(
-        project, latitude, longitude
+    verification = verify_evidence_location(
+        project, latitude, longitude, gps_accuracy_meters=gps_accuracy_meters
     )
+    if verification.status != "verified":
+        logger.warning(
+            "Geofenced evidence upload rejected: project_id=%s activity_id=%s user_id=%s "
+            "status=%s code=%s distance=%s accuracy=%s",
+            project_id,
+            activity_id,
+            user.id,
+            verification.status,
+            verification.error_code,
+            verification.distance_meters,
+            verification.gps_accuracy_meters,
+        )
+        raise GeofenceVerificationError(
+            status_code=verification.http_status,
+            verification_status=verification.status,
+            error_code=verification.error_code or "geofence_verification_failed",
+            message=verification.reason,
+            project_id=project_id,
+            activity_id=activity_id,
+            latitude=verification.latitude,
+            longitude=verification.longitude,
+            gps_accuracy_meters=verification.gps_accuracy_meters,
+            distance_meters=verification.distance_meters,
+            geofence_radius_meters=float(project.geofence_radius_meters),
+            verified_at=verification.verified_at,
+        )
+
     relative_path, file_size = await _save_upload_file(file, project_id, extension, max_bytes)
 
     evidence = Evidence(
@@ -225,10 +426,12 @@ async def upload_evidence(
         mime_type=mime_type,
         file_size=file_size,
         captured_at=captured_at,
-        latitude=stored_lat,
-        longitude=stored_lon,
-        distance_meters=distance_meters,
-        location_verification_status=verification_status,
+        latitude=verification.latitude,
+        longitude=verification.longitude,
+        gps_accuracy_meters=verification.gps_accuracy_meters,
+        distance_meters=verification.distance_meters,
+        location_verification_status=verification.status,
+        verified_at=verification.verified_at,
     )
     db.add(evidence)
 

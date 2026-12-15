@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../../components/auth/AuthLayout';
 import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/Input';
 import { PasswordInput } from '../../components/ui/PasswordInput';
+import { loginUser, registerUser } from '../../services/apiClient';
 import {
   validateConfirmPassword,
   validateEmail,
@@ -26,16 +27,18 @@ const ROLE_OPTIONS = [
 ];
 
 export function RegisterPage() {
+  const navigate = useNavigate();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('project_manager');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState({});
-  const [validatedPreview, setValidatedPreview] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   function clearFieldError(field) {
-    setValidatedPreview(false);
+    setSubmitError('');
     setErrors((prev) => {
       if (!prev[field]) return prev;
       const next = { ...prev };
@@ -44,7 +47,20 @@ export function RegisterPage() {
     });
   }
 
-  function handleSubmit(event) {
+  function deriveUsername(rawName, rawEmail) {
+    const cleanName = rawName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    if (cleanName.length >= 3) return cleanName.slice(0, 100);
+    const local = (rawEmail.split('@')[0] || 'user')
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]+/g, '_');
+    return local.length >= 3 ? local.slice(0, 100) : `user_${local}`;
+  }
+
+  async function handleSubmit(event) {
     event.preventDefault();
     const nextErrors = {};
     const nameError = validateFullName(fullName);
@@ -59,12 +75,31 @@ export function RegisterPage() {
     if (confirmError) nextErrors.confirmPassword = confirmError;
 
     setErrors(nextErrors);
+    setSubmitError('');
     if (Object.keys(nextErrors).length > 0) {
-      setValidatedPreview(false);
       return;
     }
 
-    setValidatedPreview(true);
+    setSubmitting(true);
+    try {
+      const normalizedEmail = email.trim().toLowerCase();
+      await registerUser({
+        username: deriveUsername(fullName, normalizedEmail),
+        email: normalizedEmail,
+        password,
+        role,
+      });
+      await loginUser({
+        email: normalizedEmail,
+        password,
+        rememberMe: true,
+      });
+      navigate(role === 'site_engineer' ? '/app/evidence' : '/app/projects');
+    } catch (error) {
+      setSubmitError(error.message || 'Account registration failed. Please check your details.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -163,18 +198,14 @@ export function RegisterPage() {
           }}
         />
 
-        <Button type="submit" variant="primary" className="auth-submit-btn">
-          Create account
+        <Button type="submit" variant="primary" className="auth-submit-btn" disabled={submitting}>
+          {submitting ? 'Creating account...' : 'Create account'}
         </Button>
 
-        {validatedPreview && (
-          <div className="auth-notice" role="status">
-            <strong>Registration details validated (UI Preview)</strong>
-            <span>
-              Backend registration is not connected yet. Account details for{' '}
-              <span className="mono">{fullName.trim()}</span> ({role.replace('_', ' ')})
-              passed client-side checks.
-            </span>
+        {submitError && (
+          <div className="auth-notice auth-notice--error" role="alert">
+            <strong>Registration failed</strong>
+            <span>{submitError}</span>
           </div>
         )}
       </form>

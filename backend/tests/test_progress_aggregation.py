@@ -474,6 +474,9 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                         "name": f"Authority Tower {suffix}",
                         "planned_start_date": "2026-01-01",
                         "planned_end_date": "2026-12-31",
+                        "site_latitude": 28.6139,
+                        "site_longitude": 77.2090,
+                        "geofence_radius_meters": 200.0,
                     },
                 )
                 assert proj_resp.status_code == 201
@@ -517,7 +520,13 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                 ev_a = await client.post(
                     f"/api/projects/{p_id}/evidence",
                     headers={"Authorization": f"Bearer {eng_token}"},
-                    data={"activity_id": str(act_ai_id), "captured_at": "2026-03-11T09:00:00Z"},
+                    data={
+                        "activity_id": str(act_ai_id),
+                        "captured_at": "2026-03-11T09:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
+                    },
                     files={"file": ("block_a.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
                 assert ev_a.status_code == 201
@@ -530,7 +539,13 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                 ev_b = await client.post(
                     f"/api/projects/{p_id}/evidence",
                     headers={"Authorization": f"Bearer {eng_token}"},
-                    data={"activity_id": str(act_mgr_id), "captured_at": "2026-03-11T10:00:00Z"},
+                    data={
+                        "activity_id": str(act_mgr_id),
+                        "captured_at": "2026-03-11T10:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
+                    },
                     files={"file": ("block_b.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
                 assert ev_b.status_code == 201
@@ -667,7 +682,13 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                 ev_insuff = await client.post(
                     f"/api/projects/{p_id}/evidence",
                     headers={"Authorization": f"Bearer {eng_token}"},
-                    data={"activity_id": str(act_ai_id), "captured_at": "2026-03-12T09:00:00Z"},
+                    data={
+                        "activity_id": str(act_ai_id),
+                        "captured_at": "2026-03-12T09:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
+                    },
                     files={"file": ("single_col.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
                 assert ev_insuff.status_code == 201

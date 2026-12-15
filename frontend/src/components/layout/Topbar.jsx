@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuthSession } from '../../hooks/useAuthSession';
 import { Badge } from '../ui/Badge';
 import { BellIcon, BrandMark, MenuIcon, UserIcon } from '../ui/Icons';
 import './Topbar.css';
 
 export function Topbar({ pageTitle, breadcrumbs = [], onOpenMobileNav }) {
+  const navigate = useNavigate();
+  const { user, isAuthenticated, signOut } = useAuthSession();
   const [openMenu, setOpenMenu] = useState(null); // 'notifications' | 'profile' | null
   const actionsRef = useRef(null);
 
@@ -99,29 +102,74 @@ export function Topbar({ pageTitle, breadcrumbs = [], onOpenMobileNav }) {
             onClick={() => setOpenMenu((prev) => (prev === 'profile' ? null : 'profile'))}
           >
             <UserIcon size={15} />
-            <span className="app-topbar__profile-label">Session</span>
+            <span className="app-topbar__profile-label">
+              {isAuthenticated ? user.username : 'Sign in'}
+            </span>
           </button>
 
           {openMenu === 'profile' && (
             <div className="panel app-topbar__dropdown" role="menu" aria-label="Profile options">
               <div className="app-topbar__dropdown-head">
-                <span className="mono">Account Session</span>
-                <Badge tone="blueprint">Guest</Badge>
+                <span className="mono">{isAuthenticated ? user.username : 'Account Session'}</span>
+                <Badge tone={isAuthenticated ? 'on_track' : 'blueprint'}>
+                  {isAuthenticated
+                    ? user.role === 'site_engineer'
+                      ? 'Site Engineer'
+                      : 'Project Manager'
+                    : 'Signed Out'}
+                </Badge>
               </div>
               <div className="app-topbar__dropdown-body">
-                <p className="app-topbar__dropdown-empty">
-                  Authentication is not connected yet. Project Manager and Site Engineer
-                  profiles will appear here after auth integration.
-                </p>
-                <div className="app-topbar__dropdown-links">
-                  <Link
-                    to="/"
-                    className="app-topbar__dropdown-link"
-                    onClick={() => setOpenMenu(null)}
-                  >
-                    Return to Landing Page
-                  </Link>
-                </div>
+                {isAuthenticated ? (
+                  <>
+                    <p className="app-topbar__dropdown-empty">
+                      Signed in as <span className="mono">{user.email}</span>.
+                    </p>
+                    <div className="app-topbar__dropdown-links">
+                      <button
+                        type="button"
+                        className="app-topbar__dropdown-link"
+                        onClick={() => {
+                          signOut();
+                          setOpenMenu(null);
+                          navigate('/login');
+                        }}
+                      >
+                        Sign out
+                      </button>
+                      <Link
+                        to="/"
+                        className="app-topbar__dropdown-link"
+                        onClick={() => setOpenMenu(null)}
+                      >
+                        Return to Landing Page
+                      </Link>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="app-topbar__dropdown-empty">
+                      Sign in with a Project Manager or Site Engineer account to configure site
+                      geofences and submit verified evidence.
+                    </p>
+                    <div className="app-topbar__dropdown-links">
+                      <Link
+                        to="/login"
+                        className="app-topbar__dropdown-link"
+                        onClick={() => setOpenMenu(null)}
+                      >
+                        Sign in to Workspace
+                      </Link>
+                      <Link
+                        to="/register"
+                        className="app-topbar__dropdown-link"
+                        onClick={() => setOpenMenu(null)}
+                      >
+                        Create Account
+                      </Link>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           )}

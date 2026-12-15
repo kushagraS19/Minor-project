@@ -1,0 +1,424 @@
+/* Mobile-first Project Manager Dashboard (320px - 480px base) */
+.pm-dash {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pm-dash__intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pm-dash__role {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pm-dash__action-link,
+.pm-panel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-blueprint);
+}
+
+.pm-dash__action-link:hover,
+.pm-panel-link:hover {
+  text-decoration: underline;
+}
+
+/* 1. Summary Metrics: 2-column grid on mobile */
+.pm-dash__metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pm-metric-card {
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pm-metric-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pm-metric-card__label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.pm-metric-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.pm-metric-dot--neutral {
+  background-color: var(--border-strong);
+}
+
+.pm-metric-dot--blueprint {
+  background-color: var(--accent-blueprint);
+}
+
+.pm-metric-dot--at_risk {
+  background-color: var(--status-at-risk);
+}
+
+.pm-metric-dot--delayed {
+  background-color: var(--status-delayed);
+}
+
+.pm-metric-card__bottom {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pm-metric-card__value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.pm-metric-card__meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+/* Split Sections */
+.pm-dash__split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+/* Horizontal scrollable filter strip on phones */
+.pm-filter-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.pm-filter-chip {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pm-filter-chip--active {
+  background-color: var(--bg-ink);
+  color: var(--text-on-ink);
+  border-color: var(--bg-ink);
+}
+
+/* Shared compact row list inside panels */
+.pm-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.pm-project-row,
+.pm-alert-row,
+.pm-milestone-row,
+.pm-event-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  min-width: 0;
+}
+
+.pm-project-row:last-child,
+.pm-alert-row:last-child,
+.pm-milestone-row:last-child,
+.pm-event-row:last-child {
+  border-bottom: none;
+}
+
+.pm-project-row,
+.pm-alert-row {
+  min-height: 44px;
+  transition: background-color 0.12s ease;
+}
+
+.pm-project-row:hover,
+.pm-alert-row:hover {
+  background-color: #faf9f6;
+}
+
+.pm-project-row__head,
+.pm-alert-row__top,
+.pm-milestone-row__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pm-project-row__name,
+.pm-milestone-row__name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.pm-project-row__meta,
+.pm-milestone-row__meta,
+.pm-event-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pm-project-row__progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.pm-progress-track {
+  height: 6px;
+  width: 100%;
+  background-color: var(--bg-subtle);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.pm-progress-fill {
+  height: 100%;
+}
+
+.pm-progress-fill--on_track {
+  background-color: var(--status-on-track);
+}
+
+.pm-progress-fill--at_risk {
+  background-color: var(--status-at-risk);
+}
+
+.pm-progress-fill--delayed {
+  background-color: var(--status-delayed);
+}
+
+.pm-project-row__pct {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+/* Delay Alerts */
+.pm-alert-row--delayed {
+  box-shadow: inset 3px 0 0 var(--status-delayed);
+}
+
+.pm-alert-row--at_risk {
+  box-shadow: inset 3px 0 0 var(--status-at-risk);
+}
+
+.pm-alert-row__project {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pm-alert-row__activity {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.pm-alert-row__bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.pm-alert-row__duration {
+  color: var(--text-primary);
+}
+
+/* Recent Evidence: compact 2-column thumbnail grid on phones */
+.pm-evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pm-evidence-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  overflow: hidden;
+  transition: border-color 0.12s ease;
+}
+
+.pm-evidence-card:hover {
+  border-color: var(--border-strong);
+}
+
+.pm-evidence-card__thumb-wrap {
+  aspect-ratio: 16 / 10;
+  background-color: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.pm-evidence-card__thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pm-evidence-card__body {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pm-evidence-card__project {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.pm-evidence-card__activity {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+.pm-evidence-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.pm-evidence-card__badge {
+  align-self: flex-start;
+  margin-top: 3px;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+/* Recent Activity Events */
+.pm-event-row__summary {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.pm-event-row__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pm-event-row__code {
+  color: var(--accent-brand);
+  font-weight: 500;
+}
+
+@media (min-width: 641px) {
+  .pm-dash {
+    gap: 14px;
+  }
+
+  .pm-metric-card {
+    padding: 12px 14px;
+  }
+
+  .pm-metric-card__value {
+    font-size: 24px;
+  }
+
+  .pm-evidence-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .pm-project-row,
+  .pm-alert-row,
+  .pm-milestone-row,
+  .pm-event-row {
+    padding: 12px 16px;
+  }
+}
+
+@media (min-width: 901px) {
+  .pm-dash {
+    gap: 16px;
+  }
+
+  .pm-dash__metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .pm-dash__split {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr);
+    gap: 14px;
+    align-items: start;
+  }
+
+  .pm-evidence-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .pm-evidence-card__body {
+    padding: 10px;
+  }
+}

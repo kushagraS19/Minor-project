@@ -232,6 +232,7 @@ def test_image_and_video_vision_pipeline_persistence_rag_and_isolation(tmp_path:
                         "captured_at": datetime(2026, 2, 10, 9, 0, tzinfo=timezone.utc).isoformat(),
                         "latitude": "28.6139",
                         "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("columns.jpg", raw_jpeg, "image/jpeg")},
                 )
@@ -351,6 +352,7 @@ def test_image_and_video_vision_pipeline_persistence_rag_and_isolation(tmp_path:
                         "captured_at": datetime(2026, 2, 11, 10, 0, tzinfo=timezone.utc).isoformat(),
                         "latitude": "28.6139",
                         "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("walkthrough.mp4", mp4_bytes, "video/mp4")},
                 )
@@ -425,6 +427,9 @@ def test_vision_pipeline_failures_corrupt_media_timeouts_and_atomic_completion(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-10T09:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("broken.jpg", b"not-a-real-jpeg", "image/jpeg")},
                 )
@@ -438,6 +443,9 @@ def test_vision_pipeline_failures_corrupt_media_timeouts_and_atomic_completion(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-10T10:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("valid.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -686,6 +694,9 @@ def test_vision_pipeline_automatic_progress_integration_and_reliability(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-12T09:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("site_photo.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -767,6 +778,9 @@ def test_vision_pipeline_automatic_progress_integration_and_reliability(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-12T10:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={
                         "file": (
@@ -857,6 +871,9 @@ def test_vision_pipeline_automatic_progress_integration_and_reliability(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-12T11:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("lower_photo.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -892,6 +909,9 @@ def test_vision_pipeline_automatic_progress_integration_and_reliability(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-12T12:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("partial.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -958,6 +978,9 @@ def test_vision_pipeline_automatic_progress_integration_and_reliability(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-12T13:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("agg_err.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -1011,6 +1034,9 @@ def test_vision_pipeline_automatic_progress_integration_and_reliability(
                     data={
                         "activity_id": str(a_id),
                         "captured_at": "2026-02-12T14:00:00Z",
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("rag_err.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )

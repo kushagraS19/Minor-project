@@ -1,3 +1,4 @@
+/* Mobile-first App Layout (320px - 480px base) */
 .app-layout {
   min-height: 100vh;
   display: flex;
@@ -13,29 +14,36 @@
 
 .app-layout__content {
   flex: 1;
-  padding: 20px 24px 36px;
+  padding: 12px 12px 74px;
 }
 
 .app-layout__inner {
-  max-width: 1200px;
+  width: 100%;
+  max-width: var(--container-mobile);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
-@media (max-width: 900px) {
+@media (min-width: 641px) {
   .app-layout__content {
-    padding: 16px 16px 32px;
-  }
-}
-
-@media (max-width: 640px) {
-  .app-layout__content {
-    padding: 14px 12px 76px;
+    padding: 16px 20px 76px;
   }
 
   .app-layout__inner {
-    gap: 12px;
+    max-width: var(--container-tablet);
+    gap: 14px;
+  }
+}
+
+@media (min-width: 901px) {
+  .app-layout__content {
+    padding: 20px 24px 36px;
+  }
+
+  .app-layout__inner {
+    max-width: var(--container-max);
+    gap: 16px;
   }
 }

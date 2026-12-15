@@ -390,6 +390,9 @@ def test_project_deletion_cascades_and_cleans_files(
                         "name": f"Delete Target {suffix}",
                         "planned_start_date": "2026-01-01",
                         "planned_end_date": "2026-12-31",
+                        "site_latitude": 28.6139,
+                        "site_longitude": 77.2090,
+                        "geofence_radius_meters": 200.0,
                     },
                 )
                 assert p1_resp.status_code == 201
@@ -440,6 +443,9 @@ def test_project_deletion_cascades_and_cleans_files(
                     data={
                         "activity_id": str(act_id),
                         "captured_at": datetime(2026, 2, 10, 9, 0, tzinfo=timezone.utc).isoformat(),
+                        "latitude": "28.6139",
+                        "longitude": "77.2090",
+                        "gps_accuracy_meters": "10.0",
                     },
                     files={"file": ("site.jpg", _make_jpeg_bytes(), "image/jpeg")},
                 )
@@ -567,6 +573,59 @@ def test_project_deletion_cascades_and_cleans_files(
         finally:
             app.dependency_overrides.clear()
             await _cleanup_users(pm1, pm2, eng1)
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_list_site_engineers_manager_only_and_searchable():
+    """Verify project managers can list/search site engineers while engineers get 403."""
+    suffix = _unique_suffix()
+    pm = f"pm_englist_{suffix}"
+    eng1 = f"eng_alpha_{suffix}"
+    eng2 = f"eng_beta_{suffix}"
+
+    async def run():
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client:
+                pm_id, pm_token = await _register_and_login(client, pm, "project_manager")
+                eng1_id, eng1_token = await _register_and_login(client, eng1, "site_engineer")
+                eng2_id, _ = await _register_and_login(client, eng2, "site_engineer")
+
+                # Unauthenticated -> 401; site engineer -> 403
+                assert (await client.get("/api/projects/engineers")).status_code == 401
+                assert (
+                    await client.get(
+                        "/api/projects/engineers",
+                        headers={"Authorization": f"Bearer {eng1_token}"},
+                    )
+                ).status_code == 403
+
+                # Manager receives only site_engineer accounts without password hashes
+                all_resp = await client.get(
+                    "/api/projects/engineers",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert all_resp.status_code == 200
+                returned_ids = {item["id"] for item in all_resp.json()}
+                assert eng1_id in returned_ids
+                assert eng2_id in returned_ids
+                assert pm_id not in returned_ids
+                assert all("password_hash" not in item for item in all_resp.json())
+
+                # Search query narrows results cleanly
+                filtered = await client.get(
+                    "/api/projects/engineers",
+                    params={"search": eng1},
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert filtered.status_code == 200
+                assert [item["id"] for item in filtered.json()] == [eng1_id]
+        finally:
+            await _cleanup_users(pm, eng1, eng2)
             await engine.dispose()
 
     asyncio.run(run())

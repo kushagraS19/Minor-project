@@ -17,7 +17,7 @@ class ProjectCreateRequest(BaseModel):
     site_longitude: float | None = Field(
         default=None, ge=-180.0, le=180.0, allow_inf_nan=False
     )
-    geofence_radius_meters: float = Field(default=200.0, gt=0.0, allow_inf_nan=False)
+    geofence_radius_meters: float = Field(default=100.0, gt=0.0, allow_inf_nan=False)
 
     @field_validator("name")
     @classmethod
@@ -114,6 +114,7 @@ class ProjectUpdateRequest(BaseModel):
 class ProjectLocationUpdateRequest(BaseModel):
     """Request body for configuring or updating a project's site coordinates."""
 
+    location: str | None = Field(default=None, max_length=255)
     site_latitude: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
     site_longitude: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
     geofence_radius_meters: float | None = Field(

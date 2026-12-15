@@ -12,6 +12,7 @@ from app.services.evidence_service import (
     ActivityNotInProjectError,
     EvidenceFileTooLargeError,
     EvidenceNotFoundError,
+    GeofenceVerificationError,
     InvalidEvidenceFileError,
     delete_evidence,
     get_evidence_by_id,
@@ -25,6 +26,8 @@ router = APIRouter(prefix="/api/projects/{project_id}/evidence", tags=["Evidence
 
 
 def _handle_evidence_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, GeofenceVerificationError):
+        return HTTPException(status_code=exc.status_code, detail=exc.to_detail_dict())
     if isinstance(exc, (ProjectNotFoundError, ActivityNotInProjectError, EvidenceNotFoundError)):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, ProjectPermissionError):
@@ -47,6 +50,7 @@ async def submit_evidence(
     captured_at: datetime = Form(...),
     latitude: float | None = Form(default=None),
     longitude: float | None = Form(default=None),
+    gps_accuracy_meters: float | None = Form(default=None),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -62,11 +66,13 @@ async def submit_evidence(
             captured_at=captured_at,
             latitude=latitude,
             longitude=longitude,
+            gps_accuracy_meters=gps_accuracy_meters,
         )
     except (
         ProjectNotFoundError,
         ProjectPermissionError,
         ActivityNotInProjectError,
+        GeofenceVerificationError,
         InvalidEvidenceFileError,
         EvidenceFileTooLargeError,
     ) as exc:

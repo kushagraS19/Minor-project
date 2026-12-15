@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -294,8 +294,10 @@ async def update_project_location(
     manager_id: int,
     location_data: ProjectLocationUpdateRequest,
 ) -> Project:
-    """Configure or update site GPS coordinates and geofence radius for an owned project."""
+    """Configure or update site address, GPS coordinates, and geofence radius."""
     project = await _get_owned_project(db, project_id, manager_id)
+    if "location" in location_data.model_fields_set:
+        project.location = location_data.location
     project.site_latitude = location_data.site_latitude
     project.site_longitude = location_data.site_longitude
     if location_data.geofence_radius_meters is not None:
@@ -305,3 +307,22 @@ async def update_project_location(
     await db.refresh(project)
     await sync_project_rag_safely(project.id)
     return project
+
+
+async def list_site_engineers(
+    db: AsyncSession,
+    search: str | None = None,
+) -> list[User]:
+    """Return non-sensitive registered site engineer accounts for assignment selection."""
+    stmt = (
+        select(User)
+        .where(User.role == UserRole.SITE_ENGINEER.value)
+        .order_by(User.username.asc(), User.id.asc())
+    )
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(User.username.ilike(pattern), User.email.ilike(pattern))
+        )
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
