@@ -206,3 +206,31 @@ export function NavReportsIcon({ size = 16 }) {
     </svg>
   );
 }
+
+export function EyeIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M1.8 8C3.2 5.2 5.4 3.8 8 3.8C10.6 3.8 12.8 5.2 14.2 8C12.8 10.8 10.6 12.2 8 12.2C5.4 12.2 3.2 10.8 1.8 8Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <circle cx="8" cy="8" r="2" stroke="currentColor" strokeWidth="1.35" />
+    </svg>
+  );
+}
+
+export function EyeOffIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 2.5L13.5 13.5M6.6 6.7C6.2 7 6 7.5 6 8C6 9.1 6.9 10 8 10C8.5 10 9 9.8 9.3 9.4M4.1 4.9C3.1 5.7 2.3 6.7 1.8 8C3.2 10.8 5.4 12.2 8 12.2C9.2 12.2 10.3 11.9 11.3 11.3M6.7 4C7.1 3.9 7.6 3.8 8 3.8C10.6 3.8 12.8 5.2 14.2 8C13.8 8.9 13.2 9.6 12.6 10.2"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
