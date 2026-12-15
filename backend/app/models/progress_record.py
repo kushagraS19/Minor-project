@@ -5,10 +5,12 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import relationship
 
@@ -38,6 +40,13 @@ class ProgressRecord(Base):
             ["activities.id", "activities.project_id"],
             ondelete="CASCADE",
             name="fk_progress_records_activity_project",
+        ),
+        # At most one AI-estimated ProgressRecord per AnalysisJob (manual records and NULL jobs unaffected)
+        Index(
+            "uq_progress_records_ai_estimate_job",
+            "analysis_job_id",
+            unique=True,
+            postgresql_where=text("source = 'ai_estimate' AND analysis_job_id IS NOT NULL"),
         ),
     )
 

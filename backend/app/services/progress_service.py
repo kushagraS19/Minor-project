@@ -1,6 +1,7 @@
 import math
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.activity import Activity
@@ -28,6 +29,21 @@ class ProgressRecordNotFoundError(Exception):
 
 class InvalidAnalysisProgressError(Exception):
     """Raised when attempting to record AI progress from invalid or placeholder jobs."""
+
+
+def _is_duplicate_ai_job_error(exc: IntegrityError) -> bool:
+    """Return True only when IntegrityError was raised by uq_progress_records_ai_estimate_job."""
+    orig = exc.orig
+    if orig is None:
+        return False
+    pgcode = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    cause = getattr(orig, "__cause__", None)
+    constraint_name = getattr(orig, "constraint_name", None) or getattr(
+        cause, "constraint_name", None
+    )
+    if constraint_name == "uq_progress_records_ai_estimate_job":
+        return True
+    return pgcode == "23505" and "uq_progress_records_ai_estimate_job" in str(orig)
 
 
 async def _get_activity_in_project(
@@ -124,13 +140,31 @@ async def create_ai_progress_record(
     ):
         raise InvalidAnalysisProgressError("Confidence score must be between 0 and 1.")
 
-    activity = await _get_activity_in_project(db, job.project_id, job.activity_id)
+    project_id = job.project_id
+    activity_id = job.activity_id
+    evidence_id = job.evidence_id
+    job_id = job.id
+
+    activity = await _get_activity_in_project(db, project_id, activity_id)
+
+    # Query before adding record to avoid premature autoflush before commit() try/except
+    manual_exists = (
+        await db.execute(
+            select(ProgressRecord.id)
+            .where(
+                ProgressRecord.project_id == project_id,
+                ProgressRecord.activity_id == activity_id,
+                ProgressRecord.source == ProgressSource.MANUAL_CONFIRMATION.value,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
     record = ProgressRecord(
-        project_id=job.project_id,
-        activity_id=job.activity_id,
-        evidence_id=job.evidence_id,
-        analysis_job_id=job.id,
+        project_id=project_id,
+        activity_id=activity_id,
+        evidence_id=evidence_id,
+        analysis_job_id=job_id,
         recorded_by_id=None,
         source=ProgressSource.AI_ESTIMATE.value,
         progress_percentage=progress_percentage,
@@ -141,23 +175,32 @@ async def create_ai_progress_record(
     db.add(record)
 
     # Preserve manager authority on Activity.progress if a manual confirmation already exists
-    manual_exists = (
-        await db.execute(
-            select(ProgressRecord.id)
-            .where(
-                ProgressRecord.project_id == job.project_id,
-                ProgressRecord.activity_id == job.activity_id,
-                ProgressRecord.source == ProgressSource.MANUAL_CONFIRMATION.value,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
     if manual_exists is None:
         activity.progress = progress_percentage
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if not _is_duplicate_ai_job_error(exc):
+            raise
+        existing = (
+            await db.execute(
+                select(ProgressRecord)
+                .where(
+                    ProgressRecord.analysis_job_id == job_id,
+                    ProgressRecord.source == ProgressSource.AI_ESTIMATE.value,
+                )
+                .order_by(ProgressRecord.id.asc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            raise
+        return existing
+
     await db.refresh(record)
-    await sync_project_rag_safely(job.project_id)
+    await sync_project_rag_safely(project_id)
     return record
 
 
