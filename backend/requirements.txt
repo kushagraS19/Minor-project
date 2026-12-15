@@ -11,3 +11,5 @@ PyJWT
 python-multipart
 pytest
 httpx
+Pillow
+opencv-python-headless
