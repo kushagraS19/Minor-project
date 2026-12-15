@@ -9,6 +9,7 @@ from app.models.delay_assessment import DelayAssessment
 from app.models.progress_record import ProgressRecord
 from app.models.user import User
 from app.schemas.delay import DelayAssessmentResponse, DelayStatus
+from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import (
     ActivityNotFoundError,
     _verify_project_owner,
@@ -185,6 +186,7 @@ async def assess_activity_delay(
     db.add(assessment)
     await db.commit()
     await db.refresh(assessment)
+    await sync_project_rag_safely(project_id)
     return _to_response(assessment, evaluation)
 
 
@@ -226,6 +228,7 @@ async def assess_project_delays(
     for assessment, _ in created_pairs:
         await db.refresh(assessment)
 
+    await sync_project_rag_safely(project_id)
     return [_to_response(assessment, evaluation) for assessment, evaluation in created_pairs]
 
 

@@ -13,6 +13,7 @@ from app.schemas.schedule import (
     MilestoneUpdateRequest,
 )
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
+from app.services.rag_indexing_service import sync_project_rag_safely
 
 
 class ActivityNotFoundError(Exception):
@@ -94,6 +95,7 @@ async def create_activity(
     db.add(activity)
     await db.commit()
     await db.refresh(activity)
+    await sync_project_rag_safely(project_id)
     return activity
 
 
@@ -165,6 +167,7 @@ async def update_activity(
 
     await db.commit()
     await db.refresh(activity)
+    await sync_project_rag_safely(project_id)
     return activity
 
 
@@ -189,6 +192,7 @@ async def delete_activity(
 
     await db.delete(activity)
     await db.commit()
+    await sync_project_rag_safely(project_id)
 
 
 async def create_milestone(
@@ -211,6 +215,7 @@ async def create_milestone(
     db.add(milestone)
     await db.commit()
     await db.refresh(milestone)
+    await sync_project_rag_safely(project_id)
     return milestone
 
 
@@ -277,6 +282,7 @@ async def update_milestone(
 
     await db.commit()
     await db.refresh(milestone)
+    await sync_project_rag_safely(project_id)
     return milestone
 
 
@@ -301,3 +307,4 @@ async def delete_milestone(
 
     await db.delete(milestone)
     await db.commit()
+    await sync_project_rag_safely(project_id)

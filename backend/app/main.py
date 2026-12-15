@@ -9,6 +9,7 @@ from app.api.routes.evidence import router as evidence_router
 from app.api.routes.health import router as health_router
 from app.api.routes.progress import router as progress_router
 from app.api.routes.projects import router as projects_router
+from app.api.routes.rag import router as rag_router
 from app.api.routes.schedule import router as schedule_router
 from app.core.config import settings
 from app.db.database import engine
@@ -36,3 +37,4 @@ app.include_router(evidence_router)
 app.include_router(analysis_router)
 app.include_router(progress_router)
 app.include_router(delays_router)
+app.include_router(rag_router)

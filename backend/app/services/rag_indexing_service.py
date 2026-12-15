@@ -1,18 +1,24 @@
 import hashlib
+import logging
 import math
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.db.database import AsyncSessionLocal
 from app.models.rag_document import RagDocument
-from app.services.ai_factory import get_embedding_provider
+from app.services import ai_factory
 from app.services.ai_providers import BaseEmbeddingProvider, DisabledEmbeddingProvider
 from app.services.rag_document_service import (
     FormattedRagDocument,
     build_project_rag_documents,
 )
+
+logger = logging.getLogger(__name__)
+_SECRET_PATTERN = re.compile(r"(AIza[0-9A-Za-z\-_]{10,}|https?://\S+|x-goog-api-key)", re.IGNORECASE)
 
 
 class RagEmbeddingError(Exception):
@@ -41,13 +47,24 @@ class IndexedDocumentResult:
 
 @dataclass(frozen=True)
 class ProjectIndexingSummary:
-    """Summary counts produced by incremental project RAG indexing."""
+    """Summary counts produced by incremental project RAG synchronization."""
 
     project_id: int
     total_documents: int
     created: int
     updated: int
     skipped: int
+    deleted: int = 0
+
+
+def _sanitize_log_text(message: str | None) -> str:
+    """Prevent API keys, URLs, or control characters from leaking into logs."""
+    if not message:
+        return "Embedding synchronization failed."
+    cleaned = " ".join(message.replace("\x00", "").split())
+    if not cleaned or _SECRET_PATTERN.search(cleaned):
+        return "Embedding synchronization failed due to a provider error."
+    return cleaned[:300]
 
 
 def compute_content_hash(content: str) -> str:
@@ -65,11 +82,17 @@ async def generate_validated_embedding(
     if not cleaned_text:
         raise EmbeddingGenerationError("Cannot generate embedding for empty text.")
 
-    provider = embedding_provider or get_embedding_provider()
+    provider = embedding_provider or ai_factory.get_embedding_provider()
     if isinstance(provider, DisabledEmbeddingProvider):
         raise EmbeddingProviderUnavailableError(provider.reason)
 
-    response = await provider.generate_embedding(cleaned_text)
+    try:
+        response = await provider.generate_embedding(cleaned_text)
+    except RagEmbeddingError:
+        raise
+    except Exception as exc:
+        raise EmbeddingGenerationError("Embedding provider request failed unexpectedly.") from exc
+
     if not response.success:
         if response.provider_name == "disabled":
             raise EmbeddingProviderUnavailableError(
@@ -144,7 +167,7 @@ async def index_document(
     expected_dimension: int = settings.EMBEDDING_DIMENSION,
 ) -> IndexedDocumentResult:
     """Incrementally index a single formatted RAG document inside a transaction."""
-    provider = embedding_provider or get_embedding_provider()
+    provider = embedding_provider or ai_factory.get_embedding_provider()
 
     existing_result = await db.execute(
         select(RagDocument).where(
@@ -178,8 +201,15 @@ async def index_project_documents(
     embedding_provider: BaseEmbeddingProvider | None = None,
     expected_dimension: int = settings.EMBEDDING_DIMENSION,
 ) -> ProjectIndexingSummary:
-    """Format and incrementally index all supported documents for a single project."""
-    provider = embedding_provider or get_embedding_provider()
+    """Synchronize all RAG documents for one project (create, update, skip, prune).
+
+    All required embeddings are generated and validated before mutating or pruning
+    rag_documents so provider failures leave the existing index completely intact.
+    """
+    provider = embedding_provider or ai_factory.get_embedding_provider()
+    if isinstance(provider, DisabledEmbeddingProvider):
+        raise EmbeddingProviderUnavailableError(provider.reason)
+
     documents = await build_project_rag_documents(db, project_id)
 
     existing_rows = (
@@ -191,29 +221,72 @@ async def index_project_documents(
         (row.source_type, row.source_id): row for row in existing_rows
     }
 
-    created = 0
-    updated = 0
+    current_keys = {(doc.source_type, doc.source_id) for doc in documents}
+    obsolete_rows = [
+        row
+        for row in existing_rows
+        if (row.source_type, row.source_id) not in current_keys
+    ]
+
+    pending_creates: list[tuple[FormattedRagDocument, str, list[float]]] = []
+    pending_updates: list[tuple[RagDocument, FormattedRagDocument, str, list[float]]] = []
+    seen_keys: set[tuple[str, int]] = set()
     skipped = 0
 
-    try:
-        for doc in documents:
-            existing = existing_by_source.get((doc.source_type, doc.source_id))
-            result = await _upsert_rag_document(
-                db=db,
-                document=doc,
-                existing=existing,
-                embedding_provider=provider,
-                expected_dimension=expected_dimension,
-            )
-            if result.action == "created":
-                created += 1
-                existing_by_source[(doc.source_type, doc.source_id)] = result.document
-            elif result.action == "updated":
-                updated += 1
-            else:
-                skipped += 1
+    for doc in documents:
+        key = (doc.source_type, doc.source_id)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
 
-        if created > 0 or updated > 0:
+        if not doc.content.strip():
+            raise EmbeddingGenerationError("Document content cannot be empty.")
+
+        content_hash = compute_content_hash(doc.content)
+        existing = existing_by_source.get(key)
+
+        if existing is not None and existing.content_hash == content_hash:
+            skipped += 1
+            continue
+
+        embedding = await generate_validated_embedding(
+            doc.content,
+            embedding_provider=provider,
+            expected_dimension=expected_dimension,
+        )
+        if existing is not None:
+            pending_updates.append((existing, doc, content_hash, embedding))
+        else:
+            pending_creates.append((doc, content_hash, embedding))
+
+    created = len(pending_creates)
+    updated = len(pending_updates)
+    deleted = len(obsolete_rows)
+
+    try:
+        for doc, content_hash, embedding in pending_creates:
+            db.add(
+                RagDocument(
+                    project_id=doc.project_id,
+                    activity_id=doc.activity_id,
+                    source_type=doc.source_type,
+                    source_id=doc.source_id,
+                    content=doc.content,
+                    content_hash=content_hash,
+                    embedding=embedding,
+                )
+            )
+
+        for existing, doc, content_hash, embedding in pending_updates:
+            existing.activity_id = doc.activity_id
+            existing.content = doc.content
+            existing.content_hash = content_hash
+            existing.embedding = embedding
+
+        for stale_row in obsolete_rows:
+            await db.delete(stale_row)
+
+        if created > 0 or updated > 0 or deleted > 0:
             await db.commit()
     except Exception:
         await db.rollback()
@@ -225,4 +298,29 @@ async def index_project_documents(
         created=created,
         updated=updated,
         skipped=skipped,
+        deleted=deleted,
     )
+
+
+async def sync_project_rag_safely(
+    project_id: int,
+    embedding_provider: BaseEmbeddingProvider | None = None,
+) -> ProjectIndexingSummary | None:
+    """Run project RAG synchronization in an isolated session after a committed mutation.
+
+    Failures never raise or roll back already-committed business transactions.
+    """
+    try:
+        async with AsyncSessionLocal() as sync_db:
+            return await index_project_documents(
+                db=sync_db,
+                project_id=project_id,
+                embedding_provider=embedding_provider,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Optional RAG synchronization did not complete for project_id=%s: %s",
+            project_id,
+            _sanitize_log_text(str(exc)),
+        )
+        return None
