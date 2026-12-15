@@ -11,6 +11,7 @@ import {
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import './DelaysWorkspace.css';
 
 export function delayStatusTone(status) {
   if (status === 'on_track') return 'on_track';

@@ -6,8 +6,8 @@ import { EvidenceWorkspace } from '../components/evidence/EvidenceWorkspace';
 import { ProgressWorkspace } from '../components/progress/ProgressWorkspace';
 import { ProjectDetailWorkspace } from '../components/projects/ProjectDetailWorkspace';
 import { ProjectsWorkspace } from '../components/projects/ProjectsWorkspace';
+import { ReportsWorkspace } from '../components/reports/ReportsWorkspace';
 import { useAuthSession } from '../hooks/useAuthSession';
-import { WorkspaceModuleView } from './WorkspaceModuleView';
 
 export function OverviewPage() {
   const { user, isAuthenticated } = useAuthSession();
@@ -42,19 +42,5 @@ export function DelaysPage() {
 }
 
 export function ReportsPage() {
-  return (
-    <WorkspaceModuleView
-      title="Project Reports"
-      subtitle="Consolidated schedule, evidence verification, progress authority, and delay audit views."
-      filterPlaceholder="Search report scope..."
-      columns={[
-        { key: 'project', label: 'Project' },
-        { key: 'scope', label: 'Report Scope' },
-        { key: 'status', label: 'Availability' },
-        { key: 'updated_at', label: 'Last Synced', align: 'right' },
-      ]}
-      emptyTitle="No generated reports"
-      emptyDescription="Reporting endpoints will populate project-wide summaries once backend integration is connected."
-    />
-  );
+  return <ReportsWorkspace />;
 }
