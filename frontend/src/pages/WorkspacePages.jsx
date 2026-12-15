@@ -1,3 +1,4 @@
+import { AnalysisWorkspace } from '../components/analysis/AnalysisWorkspace';
 import { ProjectManagerDashboard } from '../components/dashboard/ProjectManagerDashboard';
 import { EvidenceWorkspace } from '../components/evidence/EvidenceWorkspace';
 import { ProjectDetailWorkspace } from '../components/projects/ProjectDetailWorkspace';
@@ -21,27 +22,7 @@ export function EvidencePage() {
 }
 
 export function AnalysisPage() {
-  return (
-    <WorkspaceModuleView
-      title="AI Vision Analysis"
-      subtitle="Queued and completed vision inspection jobs with structured RCC component observations."
-      actionLabel="Request Analysis"
-      filterPlaceholder="Filter by evidence or provider..."
-      columns={[
-        { key: 'id', label: 'Job ID' },
-        { key: 'evidence', label: 'Evidence' },
-        { key: 'observed_stage', label: 'Observed Stage' },
-        { key: 'status', label: 'Job Status' },
-        { key: 'confidence', label: 'Confidence', align: 'right' },
-      ]}
-      emptyTitle="No analysis jobs loaded"
-      emptyDescription="Vision jobs and structured AnalysisResult records will appear here once connected to /analysis-jobs and /analysis-results."
-      modalTitle="Request Vision Analysis (Preview)"
-      modalFields={[
-        { name: 'evidence_id', label: 'Evidence Record', type: 'select', placeholder: 'Select uploaded media' },
-      ]}
-    />
-  );
+  return <AnalysisWorkspace />;
 }
 
 export function ProgressPage() {
