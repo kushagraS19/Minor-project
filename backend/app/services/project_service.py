@@ -1,17 +1,33 @@
+import logging
+from pathlib import Path
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
+from app.models.evidence import Evidence
 from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
-from app.schemas.project import ProjectCreateRequest, ProjectLocationUpdateRequest
+from app.schemas.project import (
+    ProjectCreateRequest,
+    ProjectLocationUpdateRequest,
+    ProjectUpdateRequest,
+)
 from app.services.exceptions import ProjectNotFoundError
 from app.services.rag_indexing_service import sync_project_rag_safely
+
+logger = logging.getLogger(__name__)
 
 
 class ProjectPermissionError(Exception):
     """Raised when a manager attempts to modify a project they do not own."""
+
+
+class ProjectValidationError(Exception):
+    """Raised when project updates violate cross-field validation rules."""
 
 
 class EngineerNotFoundError(Exception):
@@ -88,6 +104,127 @@ async def _get_owned_project(
     if project.created_by_id != manager_id:
         raise ProjectPermissionError("You do not own this project.")
     return project
+
+
+async def _get_readable_project(
+    db: AsyncSession,
+    project_id: int,
+    user: User,
+) -> Project:
+    """Load a project and verify the user is its owner or an assigned site engineer."""
+    project = (
+        await db.execute(select(Project).where(Project.id == project_id))
+    ).scalar_one_or_none()
+    if project is None:
+        raise ProjectNotFoundError("Project not found.")
+
+    if user.role == UserRole.PROJECT_MANAGER.value:
+        if project.created_by_id != user.id:
+            raise ProjectPermissionError("You do not have access to this project.")
+        return project
+
+    if user.role == UserRole.SITE_ENGINEER.value:
+        assigned = (
+            await db.execute(
+                select(ProjectAssignment.id).where(
+                    ProjectAssignment.project_id == project_id,
+                    ProjectAssignment.engineer_id == user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if assigned is None:
+            raise ProjectPermissionError("You are not assigned to this project.")
+        return project
+
+    raise ProjectPermissionError("You do not have access to this project.")
+
+
+async def get_project_by_id(
+    db: AsyncSession,
+    project_id: int,
+    user: User,
+) -> Project:
+    """Retrieve a single project for its owning manager or an assigned site engineer."""
+    return await _get_readable_project(db, project_id, user)
+
+
+async def update_project(
+    db: AsyncSession,
+    project_id: int,
+    manager_id: int,
+    project_data: ProjectUpdateRequest,
+) -> Project:
+    """Partially update editable fields on an owned project and sync RAG safely."""
+    project = await _get_owned_project(db, project_id, manager_id)
+    updates = project_data.model_dump(exclude_unset=True)
+
+    new_start = updates.get("planned_start_date", project.planned_start_date)
+    new_end = updates.get("planned_end_date", project.planned_end_date)
+    if new_end < new_start:
+        raise ProjectValidationError(
+            "planned_end_date cannot be earlier than planned_start_date."
+        )
+
+    new_lat = updates.get("site_latitude", project.site_latitude)
+    new_lon = updates.get("site_longitude", project.site_longitude)
+    if (new_lat is None) != (new_lon is None):
+        raise ProjectValidationError(
+            "Both site_latitude and site_longitude must be set together or cleared together."
+        )
+
+    for field_name, value in updates.items():
+        setattr(project, field_name, value)
+
+    await db.commit()
+    await db.refresh(project)
+    await sync_project_rag_safely(project.id)
+    return project
+
+
+async def delete_project(
+    db: AsyncSession,
+    project_id: int,
+    manager_id: int,
+) -> None:
+    """Delete an owned project; PostgreSQL CASCADE removes dependent records and files are cleaned up."""
+    project = await _get_owned_project(db, project_id, manager_id)
+    evidence_paths = list(
+        (
+            await db.execute(
+                select(Evidence.file_path).where(Evidence.project_id == project_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    await db.delete(project)
+    await db.commit()
+
+    upload_root = Path(settings.UPLOAD_DIR).resolve()
+    for relative_path in evidence_paths:
+        stored_file = (upload_root / relative_path).resolve()
+        if stored_file.is_relative_to(upload_root):
+            try:
+                stored_file.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Failed to remove deleted project evidence file cleanly.")
+
+
+async def list_project_assignments(
+    db: AsyncSession,
+    project_id: int,
+    user: User,
+) -> list[ProjectAssignment]:
+    """List engineer assignments for a readable project without sensitive user fields."""
+    await _get_readable_project(db, project_id, user)
+    result = await db.execute(
+        select(ProjectAssignment)
+        .options(selectinload(ProjectAssignment.engineer))
+        .where(ProjectAssignment.project_id == project_id)
+        .order_by(ProjectAssignment.id.asc())
+    )
+    return list(result.scalars().all())
 
 
 async def assign_engineer_to_project(
