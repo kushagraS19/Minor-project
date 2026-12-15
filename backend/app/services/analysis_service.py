@@ -13,6 +13,7 @@ from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
 from app.services.evidence_service import EvidenceNotFoundError
 from app.services.project_service import ProjectPermissionError
+from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import _get_project_or_404, _verify_project_read_access
 
 
@@ -119,6 +120,7 @@ async def request_evidence_analysis(
         ) from exc
 
     await db.refresh(job)
+    await sync_project_rag_safely(project_id)
     return job
 
 
@@ -159,6 +161,7 @@ async def process_analysis_job(
         refreshed.completed_at = datetime.now(timezone.utc)
         await db.commit()
         await db.refresh(refreshed)
+        await sync_project_rag_safely(refreshed.project_id)
         return refreshed
 
     job.completed_at = datetime.now(timezone.utc)
@@ -171,6 +174,7 @@ async def process_analysis_job(
 
     await db.commit()
     await db.refresh(job)
+    await sync_project_rag_safely(job.project_id)
     return job
 
 

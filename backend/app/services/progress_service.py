@@ -14,6 +14,7 @@ from app.services.analysis_service import (
     PlaceholderAnalysisProvider,
 )
 from app.services.evidence_service import EvidenceNotFoundError
+from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import (
     ActivityNotFoundError,
     _verify_project_owner,
@@ -87,6 +88,7 @@ async def confirm_activity_progress(
 
     await db.commit()
     await db.refresh(record)
+    await sync_project_rag_safely(project_id)
     return record
 
 
@@ -140,6 +142,7 @@ async def create_ai_progress_record(
 
     await db.commit()
     await db.refresh(record)
+    await sync_project_rag_safely(job.project_id)
     return record
 
 

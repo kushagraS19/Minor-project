@@ -12,7 +12,7 @@ from app.models.evidence import Evidence
 from app.models.milestone import Milestone
 from app.models.progress_record import ProgressRecord
 from app.models.project import Project
-from app.services.project_service import ProjectNotFoundError
+from app.services.exceptions import ProjectNotFoundError
 
 SOURCE_TYPE_PROJECT = "project"
 SOURCE_TYPE_ACTIVITY = "activity"

@@ -6,10 +6,8 @@ from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
 from app.schemas.project import ProjectCreateRequest, ProjectLocationUpdateRequest
-
-
-class ProjectNotFoundError(Exception):
-    """Raised when a project does not exist."""
+from app.services.exceptions import ProjectNotFoundError
+from app.services.rag_indexing_service import sync_project_rag_safely
 
 
 class ProjectPermissionError(Exception):
@@ -52,6 +50,7 @@ async def create_project(
     db.add(project)
     await db.commit()
     await db.refresh(project)
+    await sync_project_rag_safely(project.id)
     return project
 
 
@@ -167,4 +166,5 @@ async def update_project_location(
 
     await db.commit()
     await db.refresh(project)
+    await sync_project_rag_safely(project.id)
     return project

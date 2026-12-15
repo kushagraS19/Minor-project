@@ -14,6 +14,7 @@ from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
+from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import _get_project_or_404, _verify_project_read_access
 
 ALLOWED_PHOTO_TYPES = {
@@ -240,6 +241,7 @@ async def upload_evidence(
         raise
 
     await db.refresh(evidence)
+    await sync_project_rag_safely(project_id)
     return evidence
 
 
@@ -317,3 +319,4 @@ async def delete_evidence(
     stored_file = (upload_root / relative_path).resolve()
     if stored_file.is_relative_to(upload_root):
         stored_file.unlink(missing_ok=True)
+    await sync_project_rag_safely(project_id)
