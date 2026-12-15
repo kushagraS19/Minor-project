@@ -356,3 +356,14 @@ export async function fetchActivityProgressHistory(projectId, activityId, source
     `/api/projects/${projectId}/activities/${activityId}/progress${query ? `?${query}` : ''}`
   );
 }
+
+export async function fetchLatestActivityProgress(projectId, activityId) {
+  return apiRequest(`/api/projects/${projectId}/activities/${activityId}/progress/latest`);
+}
+
+export async function confirmActivityProgress(projectId, activityId, payload) {
+  return apiRequest(`/api/projects/${projectId}/activities/${activityId}/progress/confirm`, {
+    method: 'POST',
+    body: payload,
+  });
+}
