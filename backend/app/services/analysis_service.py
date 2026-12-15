@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -18,13 +19,22 @@ from app.models.progress_record import ProgressRecord
 from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
+from app.schemas.analysis import (
+    AnalysisResultResponse,
+    ProgressAggregationDiagnosticsResponse,
+    VisionResultDataResponse,
+)
 from app.schemas.vision import VisionObservationPayload, VisionProviderResponse
 from app.services import ai_factory
 from app.services.evidence_service import EvidenceNotFoundError
 from app.services.media_preprocessing_service import MediaPreprocessingError
 from app.services.project_service import ProjectPermissionError
 from app.services.rag_indexing_service import sync_project_rag_safely
-from app.services.schedule_service import _get_project_or_404, _verify_project_read_access
+from app.services.schedule_service import (
+    ActivityNotFoundError,
+    _get_project_or_404,
+    _verify_project_read_access,
+)
 from app.services.vision_providers import (
     BaseVisionProvider,
     DisabledVisionProvider,
@@ -35,6 +45,7 @@ if TYPE_CHECKING:
     from app.services.progress_aggregation_service import ActivityProgressAggregation
 
 VISION_ANALYSIS_TYPE = "vision_evidence_observation"
+logger = logging.getLogger(__name__)
 _SENSITIVE_FAILURE_PATTERN = re.compile(
     r"(AIza[0-9A-Za-z\-_]{10,}|https?://\S+|x-goog-api-key|[A-Za-z]:\\|/\w+/uploads)",
     re.IGNORECASE,
@@ -43,6 +54,18 @@ _SENSITIVE_FAILURE_PATTERN = re.compile(
 
 class AnalysisJobNotFoundError(Exception):
     """Raised when an analysis job cannot be found in the project."""
+
+
+class AnalysisResultNotFoundError(Exception):
+    """Raised when an analysis result cannot be found in the project."""
+
+
+class ProgressAggregationDiagnosticsNotFoundError(Exception):
+    """Raised when an analysis result has no persisted aggregation diagnostics."""
+
+
+class MalformedAnalysisResultError(Exception):
+    """Raised when stored AnalysisResult JSON fails schema validation."""
 
 
 class ActiveAnalysisJobExistsError(Exception):
@@ -662,3 +685,170 @@ async def get_analysis_job(
     if job is None:
         raise AnalysisJobNotFoundError("Analysis job not found.")
     return job
+
+
+def _validate_and_serialize_analysis_result(
+    row: AnalysisResult,
+) -> AnalysisResultResponse:
+    """Validate stored AnalysisResult JSON before returning API responses."""
+    raw_payload = row.result
+    if not isinstance(raw_payload, dict):
+        logger.warning(
+            "Stored AnalysisResult %s in project %s has non-object JSON payload.",
+            row.id,
+            row.project_id,
+        )
+        raise MalformedAnalysisResultError("Stored analysis result data is invalid.")
+
+    try:
+        validated_result = VisionResultDataResponse.model_validate(raw_payload)
+        raw_agg = raw_payload.get("progress_aggregation")
+        if raw_agg is None:
+            validated_agg = None
+            has_agg = False
+        else:
+            validated_agg = ProgressAggregationDiagnosticsResponse.model_validate(
+                raw_agg
+            )
+            has_agg = True
+    except ValidationError as exc:
+        error_summary = [(err.get("loc"), err.get("type")) for err in exc.errors()]
+        logger.warning(
+            "Stored AnalysisResult %s in project %s failed response validation: %s",
+            row.id,
+            row.project_id,
+            error_summary,
+        )
+        raise MalformedAnalysisResultError(
+            "Stored analysis result data is invalid."
+        ) from exc
+
+    return AnalysisResultResponse(
+        id=row.id,
+        project_id=row.project_id,
+        activity_id=row.activity_id,
+        analysis_job_id=validated_result.analysis_job_id,
+        evidence_id=validated_result.evidence_id,
+        analysis_type=row.analysis_type,
+        confidence=row.confidence,
+        model_version=row.model_version,
+        created_at=row.created_at,
+        result=validated_result,
+        progress_aggregation=validated_agg,
+        has_aggregation_diagnostics=has_agg,
+    )
+
+
+async def list_project_analysis_results(
+    db: AsyncSession,
+    project_id: int,
+    user: User,
+    *,
+    activity_id: int | None = None,
+    evidence_id: int | None = None,
+    analysis_job_id: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[AnalysisResultResponse]:
+    """List persisted analysis results for an owned or assigned project."""
+    await _verify_project_read_access(db, project_id, user)
+
+    if activity_id is not None:
+        activity_exists = (
+            await db.execute(
+                select(Activity.id).where(
+                    Activity.id == activity_id,
+                    Activity.project_id == project_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if activity_exists is None:
+            raise ActivityNotFoundError("Activity not found in this project.")
+
+    if evidence_id is not None:
+        evidence_exists = (
+            await db.execute(
+                select(Evidence.id).where(
+                    Evidence.id == evidence_id,
+                    Evidence.project_id == project_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if evidence_exists is None:
+            raise EvidenceNotFoundError("Evidence record not found in this project.")
+
+    if analysis_job_id is not None:
+        job_exists = (
+            await db.execute(
+                select(AnalysisJob.id).where(
+                    AnalysisJob.id == analysis_job_id,
+                    AnalysisJob.project_id == project_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if job_exists is None:
+            raise AnalysisJobNotFoundError("Analysis job not found in this project.")
+
+    query = select(AnalysisResult).where(AnalysisResult.project_id == project_id)
+    if activity_id is not None:
+        query = query.where(AnalysisResult.activity_id == activity_id)
+    query = query.order_by(AnalysisResult.id.asc())
+
+    rows = list((await db.execute(query)).scalars().all())
+    matched_rows: list[AnalysisResult] = []
+    for row in rows:
+        payload = row.result if isinstance(row.result, dict) else None
+        if evidence_id is not None and (
+            payload is None or payload.get("evidence_id") != evidence_id
+        ):
+            continue
+        if analysis_job_id is not None and (
+            payload is None or payload.get("analysis_job_id") != analysis_job_id
+        ):
+            continue
+        matched_rows.append(row)
+
+    paged_rows = (
+        matched_rows[offset : offset + limit]
+        if limit is not None
+        else matched_rows[offset:]
+    )
+    return [_validate_and_serialize_analysis_result(row) for row in paged_rows]
+
+
+async def get_analysis_result(
+    db: AsyncSession,
+    project_id: int,
+    result_id: int,
+    user: User,
+) -> AnalysisResultResponse:
+    """Retrieve and validate one persisted analysis result for an accessible project."""
+    await _verify_project_read_access(db, project_id, user)
+
+    row = (
+        await db.execute(
+            select(AnalysisResult).where(
+                AnalysisResult.id == result_id,
+                AnalysisResult.project_id == project_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise AnalysisResultNotFoundError("Analysis result not found.")
+
+    return _validate_and_serialize_analysis_result(row)
+
+
+async def get_analysis_result_progress_aggregation(
+    db: AsyncSession,
+    project_id: int,
+    result_id: int,
+    user: User,
+) -> ProgressAggregationDiagnosticsResponse:
+    """Retrieve persisted deterministic aggregation diagnostics for an analysis result."""
+    analysis_result = await get_analysis_result(db, project_id, result_id, user)
+    if analysis_result.progress_aggregation is None:
+        raise ProgressAggregationDiagnosticsNotFoundError(
+            "Progress aggregation diagnostics are not available for this analysis result."
+        )
+    return analysis_result.progress_aggregation
