@@ -224,8 +224,7 @@ def test_project_detail_update_and_assignment_listing(
                     f"/api/projects/{p1_id}/assignments",
                     headers={"Authorization": f"Bearer {eng1_token}"},
                 )
-                assert eng1_assigns.status_code == 200
-                assert eng1_assigns.json()[0]["engineer_id"] == eng1_id
+                assert eng1_assigns.status_code == 403
 
                 assert (
                     await client.get(

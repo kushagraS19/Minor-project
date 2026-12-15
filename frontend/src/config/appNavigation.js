@@ -15,6 +15,7 @@ export const APP_NAV_ITEMS = [
     shortLabel: 'Overview',
     end: true,
     icon: NavOverviewIcon,
+    roles: ['project_manager'],
     description: 'Workspace status and connected module summary.',
   },
   {
@@ -23,6 +24,7 @@ export const APP_NAV_ITEMS = [
     shortLabel: 'Projects',
     end: false,
     icon: NavProjectsIcon,
+    roles: ['project_manager', 'site_engineer'],
     description: 'Construction projects, schedules, geofences, and engineer assignments.',
   },
   {
@@ -31,6 +33,7 @@ export const APP_NAV_ITEMS = [
     shortLabel: 'Evidence',
     end: false,
     icon: NavEvidenceIcon,
+    roles: ['project_manager', 'site_engineer'],
     description: 'Site photo and video submissions with GPS geofence verification.',
   },
   {
@@ -39,6 +42,7 @@ export const APP_NAV_ITEMS = [
     shortLabel: 'Analysis',
     end: false,
     icon: NavAnalysisIcon,
+    roles: ['project_manager'],
     description: 'Vision analysis jobs and structured component inspection outputs.',
   },
   {
@@ -47,6 +51,7 @@ export const APP_NAV_ITEMS = [
     shortLabel: 'Progress',
     end: false,
     icon: NavProgressIcon,
+    roles: ['project_manager'],
     description: 'Deterministic progress records and manager progress confirmations.',
   },
   {
@@ -55,6 +60,7 @@ export const APP_NAV_ITEMS = [
     shortLabel: 'Delays',
     end: false,
     icon: NavDelaysIcon,
+    roles: ['project_manager'],
     description: 'Rule-based schedule variance assessments and grounded explanations.',
   },
   {
@@ -63,6 +69,7 @@ export const APP_NAV_ITEMS = [
     shortLabel: 'Reports',
     end: false,
     icon: NavReportsIcon,
+    roles: ['project_manager'],
     description: 'Consolidated project summaries and exportable audit snapshots.',
   },
 ];
@@ -73,3 +80,10 @@ export const MOBILE_PRIMARY_PATHS = new Set([
   '/app/evidence',
   '/app/delays',
 ]);
+
+export function getNavItemsForRole(role) {
+  if (role === 'site_engineer') {
+    return APP_NAV_ITEMS.filter((item) => item.roles.includes('site_engineer'));
+  }
+  return APP_NAV_ITEMS;
+}

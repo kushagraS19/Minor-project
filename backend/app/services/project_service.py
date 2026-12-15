@@ -216,8 +216,10 @@ async def list_project_assignments(
     project_id: int,
     user: User,
 ) -> list[ProjectAssignment]:
-    """List engineer assignments for a readable project without sensitive user fields."""
-    await _get_readable_project(db, project_id, user)
+    """List engineer assignments for an owned project without sensitive user fields."""
+    if user.role != UserRole.PROJECT_MANAGER.value:
+        raise ProjectPermissionError("Only the owning project manager can view project assignments.")
+    await _get_owned_project(db, project_id, user.id)
     result = await db.execute(
         select(ProjectAssignment)
         .options(selectinload(ProjectAssignment.engineer))

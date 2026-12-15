@@ -4,6 +4,7 @@ import {
   fetchProjectActivities,
   fetchProjectAssignments,
   fetchProjectEvidence,
+  requestEvidenceAnalysis,
 } from '../../services/apiClient';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -175,6 +176,8 @@ export function EvidenceGallerySection({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [selectedEvidence, setSelectedEvidence] = useState(null);
+  const [analysisStatus, setAnalysisStatus] = useState(null);
+  const [requestingAnalysis, setRequestingAnalysis] = useState(false);
 
   const projectsById = useMemo(() => {
     const map = {};
@@ -206,7 +209,7 @@ export function EvidenceGallerySection({
           const [evList, actList, assignList] = await Promise.all([
             fetchProjectEvidence(proj.id),
             fetchProjectActivities(proj.id),
-            fetchProjectAssignments(proj.id),
+            isEngineer ? Promise.resolve([]) : fetchProjectAssignments(proj.id),
           ]);
           return {
             project: proj,
@@ -262,7 +265,7 @@ export function EvidenceGallerySection({
     } finally {
       setLoading(false);
     }
-  }, [projects, filterProjectId, user?.id, user?.username, user?.email]);
+  }, [projects, filterProjectId, isEngineer, user?.id, user?.username, user?.email]);
 
   useEffect(() => {
     loadGalleryData();
@@ -349,37 +352,46 @@ export function EvidenceGallerySection({
     return activitiesById[activityId]?.name || `Activity #${activityId}`;
   }
 
+  function openEvidenceDetail(item) {
+    setAnalysisStatus(null);
+    setSelectedEvidence(item);
+  }
+
+  async function handleEngineerRequestAnalysis(item) {
+    if (!item) return;
+    setRequestingAnalysis(true);
+    setAnalysisStatus(null);
+    try {
+      const job = await requestEvidenceAnalysis(item.project_id, item.id, true);
+      setAnalysisStatus({
+        tone: job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'error' : 'info',
+        message:
+          job.status === 'failed' && job.failure_reason
+            ? `Analysis job #${job.id}: ${job.failure_reason}`
+            : `Analysis job #${job.id} status: ${job.status}.`,
+      });
+    } catch (err) {
+      setAnalysisStatus({
+        tone: 'error',
+        message: err.message || 'Unable to request analysis for this evidence.',
+      });
+    } finally {
+      setRequestingAnalysis(false);
+    }
+  }
+
   return (
     <Panel>
       <PanelHeader
         title="Evidence Gallery & Verification Review"
         subtitle={
           isEngineer
-            ? 'Review your site evidence and assigned project submissions with GPS verification records.'
+            ? 'Review your own site evidence submissions and GPS verification records.'
             : 'Review construction photos, inspection videos, and geofence verification across your projects.'
         }
         actions={
           <div className="ev-gallery-header-badges">
             <Badge tone="on_track">{statusCounts.verified} Verified</Badge>
-            {isEngineer && user?.id && (
-              <button
-                type="button"
-                className={`ev-mine-toggle ${
-                  String(filterEngineerId) === String(user.id)
-                    ? 'ev-mine-toggle--active'
-                    : ''
-                }`}
-                onClick={() =>
-                  setFilterEngineerId((prev) =>
-                    String(prev) === String(user.id) ? 'all' : String(user.id)
-                  )
-                }
-              >
-                {String(filterEngineerId) === String(user.id)
-                  ? 'Showing My Uploads'
-                  : 'My Uploads Only'}
-              </button>
-            )}
           </div>
         }
       />
@@ -420,19 +432,21 @@ export function EvidenceGallerySection({
             ))}
           </SelectInput>
 
-          <SelectInput
-            label="Engineer"
-            value={filterEngineerId}
-            disabled={engineerOptions.length === 0}
-            onChange={(event) => setFilterEngineerId(event.target.value)}
-          >
-            <option value="all">All Engineers</option>
-            {engineerOptions.map((eng) => (
-              <option key={eng.id} value={eng.id}>
-                {eng.label}
-              </option>
-            ))}
-          </SelectInput>
+          {!isEngineer && (
+            <SelectInput
+              label="Engineer"
+              value={filterEngineerId}
+              disabled={engineerOptions.length === 0}
+              onChange={(event) => setFilterEngineerId(event.target.value)}
+            >
+              <option value="all">All Engineers</option>
+              {engineerOptions.map((eng) => (
+                <option key={eng.id} value={eng.id}>
+                  {eng.label}
+                </option>
+              ))}
+            </SelectInput>
+          )}
 
           <SelectInput
             label="Verification"
@@ -476,7 +490,7 @@ export function EvidenceGallerySection({
                   key={item.id}
                   type="button"
                   className="ev-gallery-card"
-                  onClick={() => setSelectedEvidence(item)}
+                  onClick={() => openEvidenceDetail(item)}
                 >
                   <AuthenticatedMedia
                     projectId={item.project_id}
@@ -533,13 +547,37 @@ export function EvidenceGallerySection({
             : ''
         }
         footer={
-          <Button variant="secondary" size="sm" onClick={() => setSelectedEvidence(null)}>
-            Close
-          </Button>
+          <>
+            {isEngineer && selectedEvidence && (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={requestingAnalysis}
+                onClick={() => handleEngineerRequestAnalysis(selectedEvidence)}
+              >
+                {requestingAnalysis ? 'Requesting...' : 'Request Analysis'}
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={() => setSelectedEvidence(null)}>
+              Close
+            </Button>
+          </>
         }
       >
         {selectedEvidence && (
           <div className="ev-detail-modal">
+            {analysisStatus && (
+              <div
+                className={`evidence-alert ${
+                  analysisStatus.tone === 'error'
+                    ? 'evidence-alert--delayed'
+                    : 'evidence-alert--at_risk'
+                }`}
+                role="status"
+              >
+                <span>{analysisStatus.message}</span>
+              </div>
+            )}
             <AuthenticatedMedia
               projectId={selectedEvidence.project_id}
               evidenceId={selectedEvidence.id}

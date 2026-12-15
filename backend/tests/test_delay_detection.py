@@ -313,19 +313,19 @@ def test_delay_permissions_cross_project_and_db_constraints():
                     )
                 ).status_code == 201
 
-                # Assigned engineer CAN view list and latest
+                # Assigned engineer CANNOT view manager-only delay assessments -> 403
                 assert (
                     await client.get(
                         f"/api/projects/{p1_id}/delay-assessments",
                         headers={"Authorization": f"Bearer {eng1_token}"},
                     )
-                ).status_code == 200
+                ).status_code == 403
                 assert (
                     await client.get(
                         f"/api/projects/{p1_id}/activities/{p1_act_id}/delay-assessments/latest",
                         headers={"Authorization": f"Bearer {eng1_token}"},
                     )
-                ).status_code == 200
+                ).status_code == 403
 
                 # Unassigned engineer and non-owner manager rejected -> 403
                 for bad_token in (un_token, pm2_token):

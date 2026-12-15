@@ -1,10 +1,14 @@
 import { useEffect } from 'react';
 import { Link, NavLink } from 'react-router-dom';
-import { APP_NAV_ITEMS, MOBILE_PRIMARY_PATHS } from '../../config/appNavigation';
+import { getNavItemsForRole, MOBILE_PRIMARY_PATHS } from '../../config/appNavigation';
+import { useAuthSession } from '../../hooks/useAuthSession';
 import { BrandMark, CloseIcon, MenuIcon } from '../ui/Icons';
 import './MobileNav.css';
 
 export function MobileNav({ drawerOpen, onOpenDrawer, onCloseDrawer }) {
+  const { user } = useAuthSession();
+  const navItems = getNavItemsForRole(user?.role);
+
   useEffect(() => {
     if (!drawerOpen) return undefined;
     function handleKeyDown(event) {
@@ -16,7 +20,7 @@ export function MobileNav({ drawerOpen, onOpenDrawer, onCloseDrawer }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [drawerOpen, onCloseDrawer]);
 
-  const quickItems = APP_NAV_ITEMS.filter((item) => MOBILE_PRIMARY_PATHS.has(item.path));
+  const quickItems = navItems.filter((item) => MOBILE_PRIMARY_PATHS.has(item.path));
 
   return (
     <>
@@ -50,7 +54,7 @@ export function MobileNav({ drawerOpen, onOpenDrawer, onCloseDrawer }) {
             </div>
 
             <nav className="mobile-drawer__nav" aria-label="All workspace sections">
-              {APP_NAV_ITEMS.map((item) => {
+              {navItems.map((item) => {
                 const IconComponent = item.icon;
                 return (
                   <NavLink

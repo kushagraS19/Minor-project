@@ -355,7 +355,7 @@ def test_analysis_results_retrieval_filtering_pagination_and_authorization(
 
                 agg_detail_resp = await client.get(
                     f"/api/projects/{p1_id}/analysis-results/{res2['id']}/progress-aggregation",
-                    headers={"Authorization": f"Bearer {eng1_token}"},
+                    headers={"Authorization": f"Bearer {pm1_token}"},
                 )
                 assert agg_detail_resp.status_code == 200
                 assert agg_detail_resp.json()["status"] == "insufficient_evidence"
@@ -382,14 +382,14 @@ def test_analysis_results_retrieval_filtering_pagination_and_authorization(
 
                 by_ev = await client.get(
                     f"/api/projects/{p1_id}/analysis-results?evidence_id={ev1_id}",
-                    headers={"Authorization": f"Bearer {eng1_token}"},
+                    headers={"Authorization": f"Bearer {pm1_token}"},
                 )
                 assert by_ev.status_code == 200
                 assert [item["id"] for item in by_ev.json()] == [res1["id"]]
 
                 by_job = await client.get(
                     f"/api/projects/{p1_id}/analysis-results?analysis_job_id={job2_id}",
-                    headers={"Authorization": f"Bearer {eng1_token}"},
+                    headers={"Authorization": f"Bearer {pm1_token}"},
                 )
                 assert by_job.status_code == 200
                 assert [item["id"] for item in by_job.json()] == [res2["id"]]
@@ -417,7 +417,19 @@ def test_analysis_results_retrieval_filtering_pagination_and_authorization(
                         f"/api/projects/{p1_id}/analysis-results",
                         headers={"Authorization": f"Bearer {eng1_token}"},
                     )
-                ).status_code == 200
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/api/projects/{p1_id}/analysis-results/{res1['id']}",
+                        headers={"Authorization": f"Bearer {eng1_token}"},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/api/projects/{p1_id}/analysis-results/{res1['id']}/progress-aggregation",
+                        headers={"Authorization": f"Bearer {eng1_token}"},
+                    )
+                ).status_code == 403
                 assert (
                     await client.get(
                         f"/api/projects/{p1_id}/analysis-results",

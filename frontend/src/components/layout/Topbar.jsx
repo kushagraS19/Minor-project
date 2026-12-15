@@ -42,7 +42,11 @@ export function Topbar({ pageTitle, breadcrumbs = [], onOpenMobileNav }) {
           <MenuIcon size={18} />
         </button>
 
-        <Link to="/app" className="app-topbar__mobile-brand" aria-label="SiteSightAI Workspace">
+        <Link
+          to={user?.role === 'site_engineer' ? '/app/projects' : '/app'}
+          className="app-topbar__mobile-brand"
+          aria-label="SiteSightAI Workspace"
+        >
           <BrandMark size={20} />
         </Link>
 

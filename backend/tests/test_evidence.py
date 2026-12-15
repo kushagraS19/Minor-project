@@ -395,13 +395,35 @@ def test_evidence_permissions_cross_project_and_deletion(tmp_path, monkeypatch):
                     )
                 ).status_code == 403
 
-                # Other project manager cannot view or download P1 evidence
+                # Other project manager and other assigned engineer cannot view, download, or list P1 evidence
                 assert (
                     await client.get(
                         f"/api/projects/{p1_id}/evidence/{evidence_id}",
                         headers={"Authorization": f"Bearer {pm2_token}"},
                     )
                 ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/api/projects/{p1_id}/evidence/{evidence_id}",
+                        headers={"Authorization": f"Bearer {eng2_token}"},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/api/projects/{p1_id}/evidence/{evidence_id}/download",
+                        headers={"Authorization": f"Bearer {eng2_token}"},
+                    )
+                ).status_code == 403
+                eng2_list = await client.get(
+                    f"/api/projects/{p1_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng2_token}"},
+                )
+                assert eng2_list.status_code == 200 and eng2_list.json() == []
+                pm1_list = await client.get(
+                    f"/api/projects/{p1_id}/evidence",
+                    headers={"Authorization": f"Bearer {pm1_token}"},
+                )
+                assert pm1_list.status_code == 200 and [i["id"] for i in pm1_list.json()] == [evidence_id]
                 assert (
                     await client.get(
                         f"/api/projects/{p1_id}/evidence/{evidence_id}/download",

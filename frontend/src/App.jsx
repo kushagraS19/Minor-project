@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { RoleRouteGuard } from './components/auth/RoleRouteGuard';
 import { AppLayout } from './components/layout/AppLayout';
 import { LandingPage } from './pages/LandingPage';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
@@ -24,14 +25,49 @@ export function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/app" element={<AppLayout />}>
-          <Route index element={<OverviewPage />} />
+          <Route
+            index
+            element={
+              <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
+                <OverviewPage />
+              </RoleRouteGuard>
+            }
+          />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/:projectId" element={<ProjectDetailPage />} />
           <Route path="evidence" element={<EvidencePage />} />
-          <Route path="analysis" element={<AnalysisPage />} />
-          <Route path="progress" element={<ProgressPage />} />
-          <Route path="delays" element={<DelaysPage />} />
-          <Route path="reports" element={<ReportsPage />} />
+          <Route
+            path="analysis"
+            element={
+              <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
+                <AnalysisPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route
+            path="progress"
+            element={
+              <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
+                <ProgressPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route
+            path="delays"
+            element={
+              <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
+                <DelaysPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route
+            path="reports"
+            element={
+              <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
+                <ReportsPage />
+              </RoleRouteGuard>
+            }
+          />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

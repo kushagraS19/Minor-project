@@ -459,6 +459,8 @@ async def list_project_evidence(
     await _verify_project_read_access(db, project_id, user)
 
     query = select(Evidence).where(Evidence.project_id == project_id)
+    if user.role == UserRole.SITE_ENGINEER.value:
+        query = query.where(Evidence.uploaded_by_id == user.id)
     if activity_id is not None:
         query = query.where(Evidence.activity_id == activity_id)
     if location_verification_status is not None:
@@ -489,6 +491,8 @@ async def get_evidence_by_id(
     evidence = result.scalar_one_or_none()
     if evidence is None:
         raise EvidenceNotFoundError("Evidence record not found.")
+    if user.role == UserRole.SITE_ENGINEER.value and evidence.uploaded_by_id != user.id:
+        raise ProjectPermissionError("You can only view your own evidence submissions.")
     return evidence
 
 

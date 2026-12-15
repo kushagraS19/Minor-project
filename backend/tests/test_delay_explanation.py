@@ -417,7 +417,7 @@ def test_rag_grounded_explanation_end_to_end_traceability_and_isolation():
                 assert len(regen_resp.json()["retrieved_sources"]) <= 3
                 assert len(spy_llm.calls) == 2
 
-                # Owning manager and assigned engineer can GET latest explanation; others get 403/404
+                # Owning manager can GET latest explanation; engineers and others get 403
                 mgr_get = await client.get(
                     f"/api/projects/{p1_id}/delay-assessments/{da1['id']}/explanation",
                     headers={"Authorization": f"Bearer {mgr1_token}"},
@@ -429,8 +429,7 @@ def test_rag_grounded_explanation_end_to_end_traceability_and_isolation():
                     f"/api/projects/{p1_id}/delay-assessments/{da1['id']}/explanation",
                     headers={"Authorization": f"Bearer {eng1_token}"},
                 )
-                assert eng_get.status_code == 200
-                assert eng_get.json()["id"] == regen_resp.json()["id"]
+                assert eng_get.status_code == 403
 
                 assert (
                     await client.get(

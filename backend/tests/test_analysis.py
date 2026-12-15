@@ -179,21 +179,33 @@ def test_create_view_and_duplicate_active_analysis_job(tmp_path, monkeypatch):
                     except IntegrityError:
                         await session.rollback()
 
-                # Both owning manager and assigned engineer can view job list and details
-                for token in (pm_token, eng_token):
-                    list_resp = await client.get(
-                        f"/api/projects/{project_id}/analysis-jobs",
-                        headers={"Authorization": f"Bearer {token}"},
-                    )
-                    assert list_resp.status_code == 200
-                    assert [item["id"] for item in list_resp.json()] == [job_id]
+                # Owning manager can view job list and details; site engineer gets 403
+                list_resp = await client.get(
+                    f"/api/projects/{project_id}/analysis-jobs",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert list_resp.status_code == 200
+                assert [item["id"] for item in list_resp.json()] == [job_id]
 
-                    get_resp = await client.get(
-                        f"/api/projects/{project_id}/analysis-jobs/{job_id}",
-                        headers={"Authorization": f"Bearer {token}"},
+                get_resp = await client.get(
+                    f"/api/projects/{project_id}/analysis-jobs/{job_id}",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                )
+                assert get_resp.status_code == 200
+                assert get_resp.json()["status"] == "pending"
+
+                assert (
+                    await client.get(
+                        f"/api/projects/{project_id}/analysis-jobs",
+                        headers={"Authorization": f"Bearer {eng_token}"},
                     )
-                    assert get_resp.status_code == 200
-                    assert get_resp.json()["status"] == "pending"
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/api/projects/{project_id}/analysis-jobs/{job_id}",
+                        headers={"Authorization": f"Bearer {eng_token}"},
+                    )
+                ).status_code == 403
         finally:
             await _cleanup_users(pm, eng)
             await engine.dispose()
