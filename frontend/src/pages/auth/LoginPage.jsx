@@ -20,7 +20,11 @@ export function LoginPage() {
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  if (!loadingUser && isAuthenticated) {
+  if (loadingUser) {
+    return null;
+  }
+
+  if (isAuthenticated) {
     return <Navigate to={getDefaultRouteForRole(user?.role)} replace />;
   }
 
