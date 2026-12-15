@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     EMBEDDING_DIMENSION: int = Field(default=768, ge=128, le=3072)
     LLM_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0)
 
+    # Vision AI settings (independent from text LLM provider settings)
+    VISION_PROVIDER: str = "gemini"
+    VISION_MODEL: str = "gemini-3.5-flash-lite"
+    VISION_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE_PATH,
         env_file_encoding="utf-8",
