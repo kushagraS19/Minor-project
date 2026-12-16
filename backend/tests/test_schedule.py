@@ -784,3 +784,226 @@ def test_vision_analysis_receives_submitted_schedule_context(tmp_path, monkeypat
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_schedule_versioning_and_baseline_protection():
+    """Verify immutable schedule versions, baseline protection, version diffing, and report version linkage."""
+    suffix = _unique_suffix()
+    pm = f"pm_ver_{suffix}"
+    eng = f"eng_ver_{suffix}"
+
+    csv_v1 = (
+        "name,planned_start_date,planned_end_date,status\n"
+        "Excavation,2026-05-01,2026-05-10,not_started\n"
+        "Foundation PCC,2026-05-11,2026-05-20,not_started\n"
+    ).encode("utf-8")
+    csv_v2 = (
+        "name,planned_start_date,planned_end_date,status\n"
+        "Excavation,2026-05-01,2026-05-12,in_progress\n"
+        "Columns Ground Floor,2026-05-13,2026-05-25,not_started\n"
+    ).encode("utf-8")
+
+    async def run():
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                pm_id, pm_tok = await _register_and_login(client, pm, "project_manager")
+                eng_id, eng_tok = await _register_and_login(client, eng, "site_engineer")
+                project_id = await _create_project(client, pm_tok, "Versioned Tower")
+
+                assert (
+                    await client.post(
+                        f"/api/projects/{project_id}/assignments",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                        json={"engineer_id": eng_id},
+                    )
+                ).status_code == 201
+
+                # 1. Upload v1 CSV (pending approval; does not drive baseline)
+                up_v1 = await client.post(
+                    f"/api/projects/{project_id}/schedule/upload",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    files={"file": ("sched_v1.csv", csv_v1, "text/csv")},
+                )
+                assert up_v1.status_code == 201, up_v1.text
+                v1 = up_v1.json()
+                assert v1["version_number"] == 1
+                assert v1["status"] == "extracted"
+                assert v1["is_current_baseline"] is False
+
+                cmp_unapproved = await client.get(
+                    f"/api/projects/{project_id}/schedule/comparison?evaluation_date=2026-05-15",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                )
+                assert cmp_unapproved.status_code == 200
+                assert cmp_unapproved.json()["baseline_approved"] is False
+                assert cmp_unapproved.json()["current_baseline_version"] is None
+
+                # 2. Approve v1 -> becomes immutable active baseline
+                apv_v1 = await client.post(
+                    f"/api/projects/{project_id}/schedule/uploads/{v1['id']}/approve",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={
+                        "activities": v1["extracted_payload"]["activities"],
+                        "milestones": [],
+                        "replace_existing_baseline": True,
+                    },
+                )
+                assert apv_v1.status_code == 200, apv_v1.text
+                v1_apv = apv_v1.json()
+                assert v1_apv["version_number"] == 1
+                assert v1_apv["status"] == "approved"
+                assert v1_apv["is_current_baseline"] is True
+                assert v1_apv["approved_by_id"] == pm_id
+                assert v1_apv["approved_at"] is not None
+
+                # Approved v1 cannot be edited, re-approved, or rejected
+                assert (
+                    await client.patch(
+                        f"/api/projects/{project_id}/schedule/uploads/{v1['id']}",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                        json={
+                            "activities": v1["extracted_payload"]["activities"],
+                            "milestones": [],
+                        },
+                    )
+                ).status_code == 400
+                assert (
+                    await client.post(
+                        f"/api/projects/{project_id}/schedule/uploads/{v1['id']}/reject",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                    )
+                ).status_code == 400
+
+                # 3. Record progress & delay under v1 -> linked to v1.id
+                acts_v1 = (
+                    await client.get(
+                        f"/api/projects/{project_id}/activities",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                    )
+                ).json()
+                excav_id = next(a["id"] for a in acts_v1 if a["name"] == "Excavation")
+
+                pr_v1 = await client.post(
+                    f"/api/projects/{project_id}/activities/{excav_id}/progress/confirm",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={"progress_percentage": 100.0, "notes": "Done under v1"},
+                )
+                assert pr_v1.status_code == 201
+                assert pr_v1.json()["schedule_version_id"] == v1["id"]
+
+                dl_v1 = await client.post(
+                    f"/api/projects/{project_id}/activities/{excav_id}/delay-assessment",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={"evaluation_date": "2026-05-15"},
+                )
+                assert dl_v1.status_code in (200, 201)
+                assert dl_v1.json()["schedule_version_id"] == v1["id"]
+
+                # 4. Upload revised v2 CSV -> creates version 2 without overwriting v1 baseline
+                up_v2 = await client.post(
+                    f"/api/projects/{project_id}/schedule/upload",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    files={"file": ("sched_v2.csv", csv_v2, "text/csv")},
+                )
+                assert up_v2.status_code == 201, up_v2.text
+                v2 = up_v2.json()
+                assert v2["version_number"] == 2
+                assert v2["status"] == "extracted"
+                assert v2["is_current_baseline"] is False
+
+                cmp_while_v2_pending = await client.get(
+                    f"/api/projects/{project_id}/schedule/comparison?evaluation_date=2026-05-15",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                )
+                assert cmp_while_v2_pending.status_code == 200
+                cmp_pending_json = cmp_while_v2_pending.json()
+                assert cmp_pending_json["current_baseline_version"]["id"] == v1["id"]
+                assert [a["name"] for a in cmp_pending_json["activities"]] == [
+                    "Excavation",
+                    "Foundation PCC",
+                ]
+
+                # 5. Approve v2 -> v2 becomes active baseline; v1 preserved & marked superseded
+                apv_v2 = await client.post(
+                    f"/api/projects/{project_id}/schedule/uploads/{v2['id']}/approve",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={
+                        "activities": v2["extracted_payload"]["activities"],
+                        "milestones": [],
+                        "replace_existing_baseline": True,
+                    },
+                )
+                assert apv_v2.status_code == 200, apv_v2.text
+                v2_apv = apv_v2.json()
+                assert v2_apv["is_current_baseline"] is True
+                assert v2_apv["version_number"] == 2
+
+                # Check v1 remains immutable and linked to historical reports
+                v1_hist = (
+                    await client.get(
+                        f"/api/projects/{project_id}/schedule/versions/{v1['id']}",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                    )
+                ).json()
+                assert v1_hist["status"] == "approved"
+                assert v1_hist["is_current_baseline"] is False
+                assert v1_hist["superseded_at"] is not None
+                assert len(v1_hist["approved_payload"]["activities"]) == 2
+
+                # New delay assessment links to v2, while historical v1 record keeps v1.id
+                dl_v2 = await client.post(
+                    f"/api/projects/{project_id}/activities/{excav_id}/delay-assessment",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={"evaluation_date": "2026-05-16"},
+                )
+                assert dl_v2.status_code in (200, 201)
+                assert dl_v2.json()["schedule_version_id"] == v2["id"]
+
+                all_delays = (
+                    await client.get(
+                        f"/api/projects/{project_id}/delay-assessments",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                    )
+                ).json()
+                assert all_delays[0]["schedule_version_id"] == v1["id"]
+                assert all_delays[-1]["schedule_version_id"] == v2["id"]
+
+                # New comparison uses ONLY currently approved v2 baseline
+                cmp_v2 = (
+                    await client.get(
+                        f"/api/projects/{project_id}/schedule/comparison?evaluation_date=2026-05-16",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                    )
+                ).json()
+                assert cmp_v2["current_baseline_version"]["id"] == v2["id"]
+                assert sorted(a["name"] for a in cmp_v2["activities"]) == [
+                    "Columns Ground Floor",
+                    "Excavation",
+                ]
+
+                # 6. Compare v1 vs v2 & enforce manager-only RBAC
+                assert (
+                    await client.get(
+                        f"/api/projects/{project_id}/schedule/versions/compare",
+                        headers={"Authorization": f"Bearer {eng_tok}"},
+                        params={"base_version_id": v1["id"], "target_version_id": v2["id"]},
+                    )
+                ).status_code == 403
+
+                diff_resp = await client.get(
+                    f"/api/projects/{project_id}/schedule/versions/compare",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    params={"base_version_id": v1["id"], "target_version_id": v2["id"]},
+                )
+                assert diff_resp.status_code == 200, diff_resp.text
+                diff = diff_resp.json()
+                assert diff["added_activities"] == 1
+                assert diff["removed_activities"] == 1
+                assert diff["modified_activities"] == 1
+                assert diff["unchanged_activities"] == 0
+        finally:
+            await _cleanup_users(pm, eng)
+            await engine.dispose()
+
+    asyncio.run(run())

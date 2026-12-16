@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   approveScheduleUpload,
+  compareScheduleVersions,
   fetchProjectScheduleUploads,
   rejectScheduleUpload,
   updateScheduleUploadDraft,
@@ -9,7 +10,7 @@ import {
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { PlusIcon } from '../ui/Icons';
-import { TextInput } from '../ui/Input';
+import { SelectInput, TextInput } from '../ui/Input';
 import { Panel, PanelBody, PanelHeader } from '../ui/Panel';
 import './ScheduleUploadSection.css';
 
@@ -31,15 +32,24 @@ function addDaysToIso(startStr, days) {
   return new Date(s + (days - 1) * 86400000).toISOString().slice(0, 10);
 }
 
-function uploadStatusTone(status) {
-  if (status === 'approved') return 'on_track';
+function uploadStatusTone(upload) {
+  const status = typeof upload === 'string' ? upload : upload?.status;
+  if (status === 'approved') {
+    return typeof upload === 'object' && !upload.is_current_baseline ? 'neutral' : 'on_track';
+  }
   if (status === 'extracted') return 'at_risk';
   if (status === 'rejected' || status === 'failed') return 'delayed';
   return 'neutral';
 }
 
-function uploadStatusLabel(status) {
-  if (status === 'approved') return 'Approved Baseline';
+function uploadStatusLabel(upload) {
+  const status = typeof upload === 'string' ? upload : upload?.status;
+  if (status === 'approved') {
+    if (typeof upload === 'object' && upload !== null) {
+      return upload.is_current_baseline ? 'Current Baseline' : 'Superseded Baseline';
+    }
+    return 'Approved Baseline';
+  }
   if (status === 'extracted') return 'Pending Approval';
   if (status === 'rejected') return 'Rejected';
   if (status === 'failed') return 'Failed';
@@ -62,6 +72,12 @@ export function ScheduleUploadSection({ project, onBaselineApproved }) {
   const [draftMilestones, setDraftMilestones] = useState([]);
   const [replaceBaseline, setReplaceBaseline] = useState(true);
 
+  const [inspectedVersionId, setInspectedVersionId] = useState(null);
+  const [compareBaseId, setCompareBaseId] = useState('');
+  const [compareTargetId, setCompareTargetId] = useState('');
+  const [versionComparison, setVersionComparison] = useState(null);
+  const [comparing, setComparing] = useState(false);
+
   const loadUploads = useCallback(async () => {
     if (!project?.id) return;
     setLoading(true);
@@ -70,6 +86,10 @@ export function ScheduleUploadSection({ project, onBaselineApproved }) {
       const list = await fetchProjectScheduleUploads(project.id);
       const normalized = Array.isArray(list) ? list : [];
       setUploads(normalized);
+      if (normalized.length >= 2) {
+        setCompareBaseId((prev) => prev || String(normalized[normalized.length - 1].id));
+        setCompareTargetId((prev) => prev || String(normalized[0].id));
+      }
       const pending = normalized.find((u) => u.status === 'extracted') || null;
       setActiveDraftUpload(pending);
       if (pending?.extracted_payload) {
@@ -273,19 +293,42 @@ export function ScheduleUploadSection({ project, onBaselineApproved }) {
     }
   }
 
-  const latestUpload = uploads[0] || null;
+  async function handleCompareVersions() {
+    if (!project?.id || !compareBaseId || !compareTargetId || comparing) return;
+    setComparing(true);
+    setError('');
+    try {
+      const diff = await compareScheduleVersions(
+        project.id,
+        compareBaseId,
+        compareTargetId
+      );
+      setVersionComparison(diff);
+    } catch (err) {
+      setError(err.message || 'Unable to compare schedule versions.');
+    } finally {
+      setComparing(false);
+    }
+  }
+
+  const currentBaseline = uploads.find((u) => u.is_current_baseline) || null;
+  const inspectedVersion = uploads.find((u) => u.id === inspectedVersionId) || null;
 
   return (
     <Panel>
       <PanelHeader
-        title="Schedule Upload & AI Extraction"
-        subtitle="Upload PDF, Excel (.xlsx), or CSV schedules, inspect extracted tasks, and approve the planned baseline."
+        title="Schedule Upload & Versioning"
+        subtitle="Upload PDF, Excel (.xlsx), or CSV schedules. Approved versions stay immutable as revisions create new versions."
         actions={
-          latestUpload && (
-            <Badge tone={uploadStatusTone(latestUpload.status)}>
-              {uploadStatusLabel(latestUpload.status)}
+          currentBaseline ? (
+            <Badge tone="on_track">
+              Baseline v{currentBaseline.version_number}
             </Badge>
-          )
+          ) : uploads[0] ? (
+            <Badge tone={uploadStatusTone(uploads[0])}>
+              v{uploads[0].version_number} · {uploadStatusLabel(uploads[0])}
+            </Badge>
+          ) : null
         }
       />
 
@@ -518,15 +561,175 @@ export function ScheduleUploadSection({ project, onBaselineApproved }) {
           </div>
         )}
 
-        {!loading && uploads.length > 0 && !activeDraftUpload && (
-          <div className="sched-upload-history">
-            <span className="project-card__label">Latest Uploaded Schedule</span>
-            <div className="sched-upload-history__row">
-              <strong>{latestUpload.original_filename}</strong>
-              <span className="mono">
-                {latestUpload.file_type.toUpperCase()} · {uploadStatusLabel(latestUpload.status)}
-              </span>
+        {!loading && uploads.length > 0 && (
+          <div className="sched-versions">
+            <div className="sched-preview__section-head">
+              <span className="project-card__label">Schedule Versions ({uploads.length})</span>
+              {currentBaseline && (
+                <span className="mono sched-versions__active">
+                  Active Baseline: v{currentBaseline.version_number} (Approved{' '}
+                  {currentBaseline.approved_at
+                    ? new Date(currentBaseline.approved_at).toLocaleDateString()
+                    : '—'}
+                  )
+                </span>
+              )}
             </div>
+
+            <div className="sched-versions__list">
+              {uploads.map((ver) => {
+                const payload = ver.approved_payload || ver.extracted_payload || {};
+                const actCount = Array.isArray(payload.activities) ? payload.activities.length : 0;
+                const msCount = Array.isArray(payload.milestones) ? payload.milestones.length : 0;
+                const isInspected = inspectedVersion?.id === ver.id;
+
+                return (
+                  <div key={ver.id} className="sched-version-row">
+                    <div className="sched-version-row__main">
+                      <div className="sched-version-row__head">
+                        <strong className="mono">
+                          v{ver.version_number} · {ver.original_filename}
+                        </strong>
+                        <Badge tone={uploadStatusTone(ver)}>{uploadStatusLabel(ver)}</Badge>
+                      </div>
+                      <span className="mono sched-version-row__meta">
+                        Uploaded by user #{ver.uploaded_by_id ?? '—'} ·{' '}
+                        {new Date(ver.created_at).toLocaleDateString()} · {actCount} activities ·{' '}
+                        {msCount} milestones
+                        {ver.approved_at
+                          ? ` · Approved ${new Date(ver.approved_at).toLocaleDateString()}`
+                          : ''}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        setInspectedVersionId(isInspected ? null : ver.id)
+                      }
+                    >
+                      {isInspected ? 'Hide Snapshot' : 'View Snapshot'}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {inspectedVersion && (
+              <div className="sched-version-snapshot">
+                <div className="sched-preview__section-head">
+                  <strong className="mono">
+                    Immutable Snapshot · v{inspectedVersion.version_number} (
+                    {uploadStatusLabel(inspectedVersion)})
+                  </strong>
+                  <span className="mono">{inspectedVersion.original_filename}</span>
+                </div>
+                <div className="sched-version-snapshot__list">
+                  {(
+                    (inspectedVersion.approved_payload || inspectedVersion.extracted_payload)
+                      ?.activities || []
+                  ).map((act, idx) => (
+                    <div key={`snap-act-${idx}`} className="sched-version-snapshot__item">
+                      <strong>{act.name}</strong>
+                      <span className="mono">
+                        {act.planned_start_date} &rarr; {act.planned_end_date} (
+                        {act.duration_days ||
+                          computeDurationDays(act.planned_start_date, act.planned_end_date)}
+                        d)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {uploads.length >= 2 && (
+              <div className="sched-compare-box">
+                <span className="project-card__label">Compare Schedule Versions</span>
+                <div className="sched-compare-box__controls">
+                  <SelectInput
+                    label="Base Version"
+                    value={compareBaseId}
+                    onChange={(e) => setCompareBaseId(e.target.value)}
+                  >
+                    {uploads.map((u) => (
+                      <option key={`base-${u.id}`} value={u.id}>
+                        v{u.version_number} · {u.original_filename} ({uploadStatusLabel(u)})
+                      </option>
+                    ))}
+                  </SelectInput>
+                  <SelectInput
+                    label="Target Version"
+                    value={compareTargetId}
+                    onChange={(e) => setCompareTargetId(e.target.value)}
+                  >
+                    {uploads.map((u) => (
+                      <option key={`tgt-${u.id}`} value={u.id}>
+                        v{u.version_number} · {u.original_filename} ({uploadStatusLabel(u)})
+                      </option>
+                    ))}
+                  </SelectInput>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={comparing || !compareBaseId || !compareTargetId}
+                    onClick={handleCompareVersions}
+                  >
+                    {comparing ? 'Comparing...' : 'Compare Versions'}
+                  </Button>
+                </div>
+
+                {versionComparison && (
+                  <div className="sched-compare-results">
+                    <div className="sched-compare-summary mono">
+                      <span>+{versionComparison.added_activities} Added</span>
+                      <span>-{versionComparison.removed_activities} Removed</span>
+                      <span>~{versionComparison.modified_activities} Modified</span>
+                      <span>={versionComparison.unchanged_activities} Unchanged</span>
+                    </div>
+                    <div className="sched-compare-list">
+                      {versionComparison.activity_diffs.map((item, idx) => (
+                        <div key={`diff-${idx}`} className="sched-compare-item">
+                          <div className="sched-version-row__head">
+                            <strong>{item.name}</strong>
+                            <Badge
+                              tone={
+                                item.change_type === 'added'
+                                  ? 'on_track'
+                                  : item.change_type === 'removed'
+                                    ? 'delayed'
+                                    : item.change_type === 'modified'
+                                      ? 'at_risk'
+                                      : 'neutral'
+                              }
+                            >
+                              {item.change_type}
+                            </Badge>
+                          </div>
+                          <span className="mono sched-version-row__meta">
+                            Base:{' '}
+                            {item.baseline_start_date
+                              ? `${item.baseline_start_date} → ${item.baseline_end_date} (${item.baseline_duration_days}d)`
+                              : '—'}{' '}
+                            · Target:{' '}
+                            {item.target_start_date
+                              ? `${item.target_start_date} → ${item.target_end_date} (${item.target_duration_days}d)`
+                              : '—'}
+                            {item.duration_delta_days !== null &&
+                            item.duration_delta_days !== undefined &&
+                            item.duration_delta_days !== 0
+                              ? ` · Δ ${item.duration_delta_days > 0 ? '+' : ''}${item.duration_delta_days}d`
+                              : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </PanelBody>

@@ -17,6 +17,7 @@ from app.schemas.schedule import (
     ScheduleUploadApproveRequest,
     ScheduleUploadDraftUpdateRequest,
     ScheduleUploadResponse,
+    ScheduleVersionComparisonResponse,
 )
 from app.services import ai_factory
 from app.services.ai_providers import BaseLLMProvider
@@ -43,6 +44,8 @@ from app.services.schedule_upload_service import (
     ScheduleUploadNotFoundError,
     ScheduleUploadStateError,
     approve_schedule_upload,
+    compare_schedule_versions,
+    get_schedule_version,
     list_schedule_uploads,
     reject_schedule_upload,
     update_schedule_upload_draft,
@@ -305,6 +308,41 @@ async def list_project_schedule_uploads(
     except (ProjectNotFoundError, ProjectPermissionError) as exc:
         raise _handle_schedule_error(exc) from exc
     return [ScheduleUploadResponse.model_validate(item) for item in uploads]
+
+
+@router.get(
+    "/schedule/versions/compare",
+    response_model=ScheduleVersionComparisonResponse,
+)
+async def compare_project_schedule_versions(
+    project_id: int,
+    base_version_id: int = Query(..., gt=0),
+    target_version_id: int = Query(..., gt=0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduleVersionComparisonResponse:
+    """Compare two schedule versions for an owned project."""
+    try:
+        return await compare_schedule_versions(
+            db, project_id, base_version_id, target_version_id, current_user
+        )
+    except (ProjectNotFoundError, ProjectPermissionError, ScheduleUploadNotFoundError) as exc:
+        raise _handle_schedule_error(exc) from exc
+
+
+@router.get("/schedule/versions/{upload_id}", response_model=ScheduleUploadResponse)
+async def get_project_schedule_version(
+    project_id: int,
+    upload_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduleUploadResponse:
+    """Retrieve a specific immutable schedule version (owning manager only)."""
+    try:
+        upload = await get_schedule_version(db, project_id, upload_id, current_user)
+    except (ProjectNotFoundError, ProjectPermissionError, ScheduleUploadNotFoundError) as exc:
+        raise _handle_schedule_error(exc) from exc
+    return ScheduleUploadResponse.model_validate(upload)
 
 
 @router.patch("/schedule/uploads/{upload_id}", response_model=ScheduleUploadResponse)

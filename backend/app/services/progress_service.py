@@ -9,6 +9,7 @@ from app.models.activity import Activity
 from app.models.analysis_job import AnalysisJob
 from app.models.evidence import Evidence
 from app.models.progress_record import ProgressRecord
+from app.models.schedule_upload import ScheduleUpload
 from app.models.user import User
 from app.schemas.progress import (
     ManualProgressConfirmRequest,
@@ -73,6 +74,20 @@ async def _get_activity_in_project(
     return activity
 
 
+async def _get_current_baseline_id(db: AsyncSession, project_id: int) -> int | None:
+    return (
+        await db.execute(
+            select(ScheduleUpload.id)
+            .where(
+                ScheduleUpload.project_id == project_id,
+                ScheduleUpload.is_current_baseline.is_(True),
+                ScheduleUpload.status == "approved",
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 async def confirm_activity_progress(
     db: AsyncSession,
     project_id: int,
@@ -98,11 +113,13 @@ async def confirm_activity_progress(
             )
 
     now = datetime.now(timezone.utc)
+    baseline_id = await _get_current_baseline_id(db, project_id)
     record = ProgressRecord(
         project_id=project_id,
         activity_id=activity_id,
         evidence_id=confirm_data.evidence_id,
         analysis_job_id=None,
+        schedule_version_id=baseline_id,
         recorded_by_id=user.id,
         source=ProgressSource.MANUAL_CONFIRMATION.value,
         approval_status=ProgressApprovalStatus.APPROVED.value,
@@ -121,104 +138,6 @@ async def confirm_activity_progress(
     await db.refresh(record)
     await sync_project_rag_safely(project_id)
     return record
-
-
-async def review_ai_progress_estimate(
-    db: AsyncSession,
-    project_id: int,
-    activity_id: int,
-    record_id: int,
-    user: User,
-    review_data: ProgressReviewRequest,
-) -> tuple[ProgressRecord, ProgressRecord | None]:
-    """Allow an owning project manager to approve, correct, or reject an AI progress estimate."""
-    await _verify_project_owner(db, project_id, user)
-    activity = await _get_activity_in_project(db, project_id, activity_id)
-
-    record = (
-        await db.execute(
-            select(ProgressRecord).where(
-                ProgressRecord.id == record_id,
-                ProgressRecord.project_id == project_id,
-                ProgressRecord.activity_id == activity_id,
-            )
-        )
-    ).scalar_one_or_none()
-    if record is None:
-        raise ProgressRecordNotFoundError("Progress record not found.")
-
-    if record.source != ProgressSource.AI_ESTIMATE.value:
-        raise InvalidProgressReviewError("Only AI progress estimates can be reviewed.")
-
-    if review_data.decision == ProgressApprovalStatus.PENDING_APPROVAL:
-        raise InvalidProgressReviewError(
-            "Review decision must be approved, corrected, or rejected."
-        )
-
-    now = datetime.now(timezone.utc)
-    approved_record: ProgressRecord | None = None
-
-    if review_data.decision == ProgressApprovalStatus.REJECTED:
-        record.approval_status = ProgressApprovalStatus.REJECTED.value
-        record.reviewed_by_id = user.id
-        record.reviewed_at = now
-        record.approved_progress_percentage = None
-        if review_data.notes is not None:
-            record.notes = review_data.notes
-    else:
-        if review_data.decision == ProgressApprovalStatus.CORRECTED:
-            if review_data.progress_percentage is None:
-                raise InvalidProgressReviewError(
-                    "Corrected progress requires a progress_percentage value."
-                )
-            final_pct = float(review_data.progress_percentage)
-            status_value = ProgressApprovalStatus.CORRECTED.value
-        else:
-            final_pct = (
-                float(review_data.progress_percentage)
-                if review_data.progress_percentage is not None
-                else float(record.progress_percentage)
-            )
-            status_value = (
-                ProgressApprovalStatus.CORRECTED.value
-                if abs(final_pct - float(record.progress_percentage)) > 1e-6
-                else ProgressApprovalStatus.APPROVED.value
-            )
-
-        record.approval_status = status_value
-        record.reviewed_by_id = user.id
-        record.reviewed_at = now
-        record.approved_progress_percentage = final_pct
-
-        approved_record = ProgressRecord(
-            project_id=project_id,
-            activity_id=activity_id,
-            evidence_id=record.evidence_id,
-            analysis_job_id=record.analysis_job_id,
-            recorded_by_id=user.id,
-            source=ProgressSource.MANUAL_CONFIRMATION.value,
-            approval_status=ProgressApprovalStatus.APPROVED.value,
-            reviewed_by_id=user.id,
-            reviewed_at=now,
-            approved_progress_percentage=final_pct,
-            progress_percentage=final_pct,
-            remaining_work_estimate=(
-                review_data.remaining_work_estimate
-                if review_data.remaining_work_estimate is not None
-                else record.remaining_work_estimate
-            ),
-            confidence_score=record.confidence_score,
-            notes=review_data.notes if review_data.notes is not None else record.notes,
-        )
-        db.add(approved_record)
-        activity.progress = final_pct
-
-    await db.commit()
-    await db.refresh(record)
-    if approved_record is not None:
-        await db.refresh(approved_record)
-    await sync_project_rag_safely(project_id)
-    return record, approved_record
 
 
 async def create_ai_progress_record(
@@ -259,12 +178,14 @@ async def create_ai_progress_record(
     job_id = job.id
 
     await _get_activity_in_project(db, project_id, activity_id)
+    baseline_id = await _get_current_baseline_id(db, project_id)
 
     record = ProgressRecord(
         project_id=project_id,
         activity_id=activity_id,
         evidence_id=evidence_id,
         analysis_job_id=job_id,
+        schedule_version_id=baseline_id,
         recorded_by_id=None,
         source=ProgressSource.AI_ESTIMATE.value,
         approval_status=ProgressApprovalStatus.PENDING_APPROVAL.value,
@@ -368,11 +289,13 @@ async def review_ai_progress_estimate(
         record.reviewed_at = now
         record.approved_progress_percentage = final_pct
 
+        baseline_id = record.schedule_version_id or await _get_current_baseline_id(db, project_id)
         approved_record = ProgressRecord(
             project_id=project_id,
             activity_id=activity_id,
             evidence_id=record.evidence_id,
             analysis_job_id=record.analysis_job_id,
+            schedule_version_id=baseline_id,
             recorded_by_id=user.id,
             source=ProgressSource.MANUAL_CONFIRMATION.value,
             approval_status=ProgressApprovalStatus.APPROVED.value,

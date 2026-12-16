@@ -545,7 +545,11 @@ export function ReportsWorkspace() {
                       <span className="mono reports-kv__meta">
                         {actEvidences.length} verified evidence
                         {latestDelay
-                          ? ` · Assessed ${formatTimestamp(latestDelay.assessed_at)}`
+                          ? ` · Assessed ${formatTimestamp(latestDelay.assessed_at)}${
+                              latestDelay.schedule_version_id
+                                ? ` · Baseline #${latestDelay.schedule_version_id}`
+                                : ''
+                            }`
                           : ''}
                       </span>
                       <div className="reports-actions">

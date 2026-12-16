@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.activity import Activity
 from app.models.delay_assessment import DelayAssessment
 from app.models.progress_record import ProgressRecord
+from app.models.schedule_upload import ScheduleUpload
 from app.models.user import User
 from app.schemas.delay import DelayAssessmentResponse, DelayStatus
 from app.services.rag_indexing_service import sync_project_rag_safely
@@ -179,6 +180,20 @@ def _to_response(
     return response
 
 
+async def _get_current_baseline_id(db: AsyncSession, project_id: int) -> int | None:
+    return (
+        await db.execute(
+            select(ScheduleUpload.id)
+            .where(
+                ScheduleUpload.project_id == project_id,
+                ScheduleUpload.is_current_baseline.is_(True),
+                ScheduleUpload.status == "approved",
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 async def assess_activity_delay(
     db: AsyncSession,
     project_id: int,
@@ -193,10 +208,12 @@ async def assess_activity_delay(
     effective_date = evaluation_date or date.today()
     latest_record = await _get_latest_progress_record(db, project_id, activity.id)
     evaluation = evaluate_activity_delay(activity, latest_record, effective_date)
+    baseline_id = await _get_current_baseline_id(db, project_id)
 
     assessment = DelayAssessment(
         project_id=project_id,
         activity_id=activity.id,
+        schedule_version_id=baseline_id,
         variance_days=evaluation.variance_days,
         status=evaluation.status.value,
         explanation=evaluation.explanation,
@@ -227,6 +244,7 @@ async def assess_project_delays(
         return []
 
     effective_date = evaluation_date or date.today()
+    baseline_id = await _get_current_baseline_id(db, project_id)
     created_pairs: list[tuple[DelayAssessment, DelayEvaluationResult]] = []
 
     for activity in activities:
@@ -235,6 +253,7 @@ async def assess_project_delays(
         assessment = DelayAssessment(
             project_id=project_id,
             activity_id=activity.id,
+            schedule_version_id=baseline_id,
             variance_days=evaluation.variance_days,
             status=evaluation.status.value,
             explanation=evaluation.explanation,

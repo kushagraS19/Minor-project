@@ -1,11 +1,14 @@
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -32,6 +35,21 @@ class ScheduleUpload(Base):
             "status IN ('extracted', 'approved', 'rejected', 'failed')",
             name="ck_schedule_uploads_status_valid",
         ),
+        CheckConstraint(
+            "version_number >= 1",
+            name="ck_schedule_uploads_version_positive",
+        ),
+        UniqueConstraint(
+            "project_id",
+            "version_number",
+            name="uq_schedule_uploads_project_version",
+        ),
+        Index(
+            "uq_schedule_uploads_current_baseline",
+            "project_id",
+            unique=True,
+            postgresql_where=text("is_current_baseline = true"),
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -39,6 +57,19 @@ class ScheduleUpload(Base):
         Integer,
         ForeignKey("projects.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    version_number = Column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
+    is_current_baseline = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
         index=True,
     )
     uploaded_by_id = Column(
@@ -81,6 +112,7 @@ class ScheduleUpload(Base):
         index=True,
     )
     approved_at = Column(DateTime(timezone=True), nullable=True)
+    superseded_at = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     project = relationship("Project", back_populates="schedule_uploads")

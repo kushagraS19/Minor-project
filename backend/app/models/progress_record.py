@@ -82,6 +82,12 @@ class ProgressRecord(Base):
         nullable=True,
         index=True,
     )
+    schedule_version_id = Column(
+        Integer,
+        ForeignKey("schedule_uploads.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     recorded_by_id = Column(
         Integer,
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -129,3 +135,4 @@ class ProgressRecord(Base):
         back_populates="progress_records",
     )
     reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
+    schedule_version = relationship("ScheduleUpload")

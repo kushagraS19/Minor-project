@@ -827,6 +827,9 @@ export function ProgressWorkspace() {
                                 rec.confidence_score !== undefined
                               ? `Confidence ${formatRatioPct(rec.confidence_score)} · Pending approval`
                               : 'AI Snapshot · Pending approval'}
+                        {rec.schedule_version_id
+                          ? ` · Baseline #${rec.schedule_version_id}`
+                          : ''}
                       </span>
 
                       <div className="progress-card__actions">

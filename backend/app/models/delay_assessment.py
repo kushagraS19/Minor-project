@@ -55,6 +55,12 @@ class DelayAssessment(Base):
     status = Column(String(50), nullable=False)
     explanation = Column(Text, nullable=True)
     assessed_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    schedule_version_id = Column(
+        Integer,
+        ForeignKey("schedule_uploads.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     project = relationship(
@@ -74,3 +80,4 @@ class DelayAssessment(Base):
         passive_deletes=True,
         overlaps="delay_explanations,project",
     )
+    schedule_version = relationship("ScheduleUpload")

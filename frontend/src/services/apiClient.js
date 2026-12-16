@@ -403,6 +403,15 @@ export async function rejectScheduleUpload(projectId, uploadId) {
   });
 }
 
+export async function compareScheduleVersions(projectId, baseVersionId, targetVersionId) {
+  const params = new URLSearchParams();
+  params.set('base_version_id', String(baseVersionId));
+  params.set('target_version_id', String(targetVersionId));
+  return apiRequest(
+    `/api/projects/${projectId}/schedule/versions/compare?${params.toString()}`
+  );
+}
+
 export async function fetchProjectEvidence(projectId, filters = {}) {
   const params = new URLSearchParams();
   if (filters.activityId) params.set('activity_id', String(filters.activityId));

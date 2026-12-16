@@ -25,6 +25,7 @@ class DelayAssessmentResponse(BaseModel):
     id: int
     project_id: int
     activity_id: int
+    schedule_version_id: int | None = None
     variance_days: int
     status: DelayStatus
     explanation: str | None

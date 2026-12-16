@@ -338,7 +338,7 @@ async def get_project_schedule_comparison(
     await _verify_project_owner(db, project_id, user)
     effective_date = evaluation_date or date.today()
 
-    activities = list(
+    all_activities = list(
         (
             await db.execute(
                 select(Activity)
@@ -349,7 +349,7 @@ async def get_project_schedule_comparison(
         .scalars()
         .all()
     )
-    milestones = list(
+    all_milestones = list(
         (
             await db.execute(
                 select(Milestone).where(Milestone.project_id == project_id)
@@ -358,6 +358,52 @@ async def get_project_schedule_comparison(
         .scalars()
         .all()
     )
+
+    current_baseline = (
+        await db.execute(
+            select(ScheduleUpload)
+            .where(
+                ScheduleUpload.project_id == project_id,
+                ScheduleUpload.is_current_baseline.is_(True),
+                ScheduleUpload.status == "approved",
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    latest_upload = (
+        await db.execute(
+            select(ScheduleUpload)
+            .where(ScheduleUpload.project_id == project_id)
+            .order_by(ScheduleUpload.version_number.desc(), ScheduleUpload.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    # Only the currently approved baseline drives planned-vs-actual when schedule uploads are used.
+    if current_baseline is not None and current_baseline.approved_payload:
+        baseline_act_names = {
+            str(raw.get("name") or "").strip().lower()
+            for raw in (current_baseline.approved_payload.get("activities") or [])
+            if str(raw.get("name") or "").strip()
+        }
+        activities = (
+            [act for act in all_activities if act.name.strip().lower() in baseline_act_names]
+            if baseline_act_names
+            else all_activities
+        )
+        baseline_ms_names = {
+            str(raw.get("name") or "").strip().lower()
+            for raw in (current_baseline.approved_payload.get("milestones") or [])
+            if str(raw.get("name") or "").strip()
+        }
+        milestones = (
+            [ms for ms in all_milestones if ms.name.strip().lower() in baseline_ms_names]
+            if baseline_ms_names
+            else []
+        )
+    else:
+        activities = all_activities
+        milestones = all_milestones
 
     progress_rows = list(
         (
@@ -492,25 +538,6 @@ async def get_project_schedule_comparison(
         and ms.planned_date < effective_date
     )
 
-    latest_upload = (
-        await db.execute(
-            select(ScheduleUpload)
-            .where(ScheduleUpload.project_id == project_id)
-            .order_by(ScheduleUpload.created_at.desc(), ScheduleUpload.id.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    has_approved_upload = (
-        await db.execute(
-            select(ScheduleUpload.id)
-            .where(
-                ScheduleUpload.project_id == project_id,
-                ScheduleUpload.status == "approved",
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none() is not None
-
     return ProjectScheduleComparisonResponse(
         project_id=project_id,
         evaluation_date=effective_date,
@@ -527,7 +554,15 @@ async def get_project_schedule_comparison(
         total_milestones=len(milestones),
         completed_milestones=completed_ms,
         overdue_milestones=overdue_ms,
-        baseline_approved=has_approved_upload or bool(activities),
+        baseline_approved=(
+            current_baseline is not None
+            or (latest_upload is None and bool(activities))
+        ),
+        current_baseline_version=(
+            ScheduleUploadResponse.model_validate(current_baseline)
+            if current_baseline is not None
+            else None
+        ),
         latest_schedule_upload=(
             ScheduleUploadResponse.model_validate(latest_upload)
             if latest_upload is not None
