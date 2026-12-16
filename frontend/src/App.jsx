@@ -1,8 +1,20 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AdminLayout } from './components/admin/AdminLayout';
 import { RoleRouteGuard } from './components/auth/RoleRouteGuard';
 import { AppLayout } from './components/layout/AppLayout';
 import { AuthProvider } from './context/AuthContext';
 import { LandingPage } from './pages/LandingPage';
+import {
+  AdminActivityLogsPage,
+  AdminAnalysesPage,
+  AdminEvidencePage,
+  AdminOverviewPage,
+  AdminProgressDelaysPage,
+  AdminProjectsPage,
+  AdminSchedulesPage,
+  AdminSettingsPage,
+  AdminUsersPage,
+} from './pages/AdminPages';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { LoginPage } from './pages/auth/LoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
@@ -29,9 +41,27 @@ export function App() {
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route
+            path="/admin"
+            element={
+              <RoleRouteGuard allowedRoles={['super_admin']}>
+                <AdminLayout />
+              </RoleRouteGuard>
+            }
+          >
+            <Route index element={<AdminOverviewPage />} />
+            <Route path="users" element={<AdminUsersPage />} />
+            <Route path="projects" element={<AdminProjectsPage />} />
+            <Route path="schedules" element={<AdminSchedulesPage />} />
+            <Route path="evidence" element={<AdminEvidencePage />} />
+            <Route path="analyses" element={<AdminAnalysesPage />} />
+            <Route path="progress-delays" element={<AdminProgressDelaysPage />} />
+            <Route path="activity-logs" element={<AdminActivityLogsPage />} />
+            <Route path="settings" element={<AdminSettingsPage />} />
+          </Route>
+          <Route
             path="/app"
             element={
-              <RoleRouteGuard>
+              <RoleRouteGuard allowedRoles={['project_manager', 'site_engineer']}>
                 <AppLayout />
               </RoleRouteGuard>
             }

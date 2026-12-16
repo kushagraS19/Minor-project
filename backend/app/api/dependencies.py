@@ -72,3 +72,4 @@ def require_role(required_role: UserRole):
 
 require_project_manager = require_role(UserRole.PROJECT_MANAGER)
 require_site_engineer = require_role(UserRole.SITE_ENGINEER)
+require_super_admin = require_role(UserRole.SUPER_ADMIN)

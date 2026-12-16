@@ -89,3 +89,16 @@ This runs a `SELECT 1` query against PostgreSQL using SQLAlchemy's async engine 
 
 - **Health Check:** `GET http://127.0.0.1:8000/health`
 - **Swagger UI Documentation:** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+
+## Seeding Development Sample Data
+
+Populate the local development database idempotently with 2 demonstration accounts, 3 Madhya Pradesh projects (Indore, Bhopal, Ujjain), construction schedules, authentic sample photos/videos, progress snapshots, and rule-based delay assessments:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m app.db.seed_dev_data
+```
+
+Development seed credentials (development environment only, shared password `SiteSightDev#2026`):
+- **Project Manager:** `rajesh.verma@sitesight.dev` (owns all 3 demo projects)
+- **Site Engineer:** `amit.sharma@sitesight.dev` (assigned to all 3 demo projects)

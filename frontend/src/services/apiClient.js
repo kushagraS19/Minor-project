@@ -17,6 +17,7 @@ export class ApiError extends Error {
 }
 
 export function getDefaultRouteForRole(role) {
+  if (role === 'super_admin') return '/admin';
   return role === 'site_engineer' ? '/app/projects' : '/app';
 }
 
@@ -631,4 +632,79 @@ export async function sendProjectChatMessage(
       body,
     }
   );
+}
+
+function buildAdminQuery(params = {}) {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== null && value !== undefined && value !== '') {
+      qs.set(key, String(value));
+    }
+  });
+  const encoded = qs.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
+export async function fetchAdminOverview() {
+  return apiRequest('/api/admin/overview');
+}
+
+export async function fetchAdminUsers(params = {}) {
+  return apiRequest(`/api/admin/users${buildAdminQuery(params)}`);
+}
+
+export async function fetchAdminProjects(params = {}) {
+  return apiRequest(`/api/admin/projects${buildAdminQuery(params)}`);
+}
+
+export async function fetchAdminProjectDetail(projectId) {
+  return apiRequest(`/api/admin/projects/${projectId}`);
+}
+
+export async function fetchAdminSchedules(params = {}) {
+  return apiRequest(`/api/admin/schedules${buildAdminQuery(params)}`);
+}
+
+export async function fetchAdminEvidence(params = {}) {
+  return apiRequest(`/api/admin/evidence${buildAdminQuery(params)}`);
+}
+
+export async function fetchAdminEvidenceBlob(evidenceId, signal) {
+  const token = getAccessToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  let response;
+  try {
+    response = await fetch(`${API_BASE}/api/admin/evidence/${evidenceId}/download`, {
+      headers,
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError('Unable to reach backend to load media preview.', {
+      status: 0,
+      isNetworkError: true,
+    });
+  }
+  if (!response.ok) {
+    throw new ApiError(`Failed to load admin media preview (${response.status}).`, {
+      status: response.status,
+    });
+  }
+  return response.blob();
+}
+
+export async function fetchAdminAnalyses(params = {}) {
+  return apiRequest(`/api/admin/analyses${buildAdminQuery(params)}`);
+}
+
+export async function fetchAdminProgress(params = {}) {
+  return apiRequest(`/api/admin/progress${buildAdminQuery(params)}`);
+}
+
+export async function fetchAdminDelays(params = {}) {
+  return apiRequest(`/api/admin/delays${buildAdminQuery(params)}`);
+}
+
+export async function fetchAdminActivityLogs(params = {}) {
+  return apiRequest(`/api/admin/activity-logs${buildAdminQuery(params)}`);
 }

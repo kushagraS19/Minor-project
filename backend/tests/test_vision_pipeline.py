@@ -751,7 +751,8 @@ def test_vision_pipeline_automatic_progress_integration_and_reliability(
 
                     act_row = await session.get(Activity, a_id)
                     assert act_row is not None
-                    assert act_row.progress == pytest.approx(img_pr.progress_percentage)
+                    assert img_pr.approval_status == "pending_approval"
+                    assert act_row.progress == pytest.approx(0.0)
 
                     rag_types = set(
                         (

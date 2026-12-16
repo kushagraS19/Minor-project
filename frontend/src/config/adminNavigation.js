@@ -1,0 +1,77 @@
+import {
+  CheckShieldIcon,
+  NavAnalysisIcon,
+  NavDelaysIcon,
+  NavEvidenceIcon,
+  NavOverviewIcon,
+  NavProgressIcon,
+  NavProjectsIcon,
+  NavReportsIcon,
+  NavScheduleIcon,
+} from '../components/ui/Icons';
+
+export const ADMIN_NAV_ITEMS = [
+  {
+    path: '/admin',
+    label: 'Overview',
+    shortLabel: 'Overview',
+    end: true,
+    icon: NavOverviewIcon,
+  },
+  {
+    path: '/admin/users',
+    label: 'Users',
+    shortLabel: 'Users',
+    end: false,
+    icon: CheckShieldIcon,
+  },
+  {
+    path: '/admin/projects',
+    label: 'Projects',
+    shortLabel: 'Projects',
+    end: false,
+    icon: NavProjectsIcon,
+  },
+  {
+    path: '/admin/schedules',
+    label: 'Schedules',
+    shortLabel: 'Schedules',
+    end: false,
+    icon: NavScheduleIcon,
+  },
+  {
+    path: '/admin/evidence',
+    label: 'Evidence',
+    shortLabel: 'Evidence',
+    end: false,
+    icon: NavEvidenceIcon,
+  },
+  {
+    path: '/admin/analyses',
+    label: 'AI Analysis',
+    shortLabel: 'AI Analysis',
+    end: false,
+    icon: NavAnalysisIcon,
+  },
+  {
+    path: '/admin/progress-delays',
+    label: 'Progress & Delays',
+    shortLabel: 'Progress',
+    end: false,
+    icon: NavDelaysIcon,
+  },
+  {
+    path: '/admin/activity-logs',
+    label: 'Activity Logs',
+    shortLabel: 'Audit Logs',
+    end: false,
+    icon: NavReportsIcon,
+  },
+  {
+    path: '/admin/settings',
+    label: 'Settings',
+    shortLabel: 'Settings',
+    end: false,
+    icon: NavProgressIcon,
+  },
+];
