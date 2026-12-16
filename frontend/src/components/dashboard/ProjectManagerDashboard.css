@@ -20,6 +20,13 @@
   min-width: 0;
 }
 
+.pm-dash__intro-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
 .pm-dash__action-link,
 .pm-panel-link {
   display: inline-flex;
@@ -421,4 +428,21 @@
   .pm-evidence-card__body {
     padding: 10px;
   }
+}
+
+.pm-evidence-btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  cursor: pointer;
+}
+
+.pm-evidence-btn:last-child {
+  border-bottom: 0;
+}
+
+.pm-evidence-btn:hover {
+  background-color: var(--bg-surface);
 }

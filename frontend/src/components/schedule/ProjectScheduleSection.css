@@ -119,6 +119,15 @@
   gap: 6px 8px;
 }
 
+.schedule-activity-row__sources {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .schedule-activity-row__name,
 .schedule-milestone-row__name {
   font-size: 14px;

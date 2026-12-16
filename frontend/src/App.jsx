@@ -16,6 +16,7 @@ import {
   ProjectDetailPage,
   ProjectsPage,
   ReportsPage,
+  SchedulePage,
 } from './pages/WorkspacePages';
 
 export function App() {
@@ -45,6 +46,14 @@ export function App() {
           />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/:projectId" element={<ProjectDetailPage />} />
+          <Route
+            path="schedule"
+            element={
+              <RoleRouteGuard allowedRoles={['project_manager']} redirectTo="/app/projects">
+                <SchedulePage />
+              </RoleRouteGuard>
+            }
+          />
           <Route path="evidence" element={<EvidencePage />} />
           <Route
             path="analysis"

@@ -1,6 +1,6 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 
 def _clean_required_text(value: str, field_name: str) -> str:
@@ -16,7 +16,8 @@ class ActivityCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: str | None = None
     planned_start_date: date
-    planned_end_date: date
+    planned_end_date: date | None = None
+    duration_days: int | None = Field(default=None, ge=1)
     progress: float = Field(default=0.0, ge=0.0, le=100.0, allow_inf_nan=False)
     status: str = Field(default="not_started", min_length=1, max_length=50)
 
@@ -32,8 +33,20 @@ class ActivityCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_dates(self):
+        if self.planned_end_date is None and self.duration_days is None:
+            raise ValueError("Provide planned_end_date or duration_days.")
+        if self.planned_end_date is None and self.duration_days is not None:
+            self.planned_end_date = self.planned_start_date + timedelta(
+                days=self.duration_days - 1
+            )
         if self.planned_end_date < self.planned_start_date:
             raise ValueError("planned_end_date cannot be earlier than planned_start_date.")
+        if self.duration_days is not None:
+            computed = (self.planned_end_date - self.planned_start_date).days + 1
+            if computed != self.duration_days:
+                raise ValueError(
+                    "duration_days must match inclusive days between planned_start_date and planned_end_date."
+                )
         return self
 
 
@@ -44,6 +57,7 @@ class ActivityUpdateRequest(BaseModel):
     description: str | None = None
     planned_start_date: date | None = None
     planned_end_date: date | None = None
+    duration_days: int | None = Field(default=None, ge=1)
     progress: float | None = Field(default=None, ge=0.0, le=100.0, allow_inf_nan=False)
     status: str | None = Field(default=None, min_length=1, max_length=50)
 
@@ -73,6 +87,16 @@ class ActivityUpdateRequest(BaseModel):
             and self.planned_end_date < self.planned_start_date
         ):
             raise ValueError("planned_end_date cannot be earlier than planned_start_date.")
+        if (
+            self.planned_start_date is not None
+            and self.planned_end_date is not None
+            and self.duration_days is not None
+        ):
+            computed = (self.planned_end_date - self.planned_start_date).days + 1
+            if computed != self.duration_days:
+                raise ValueError(
+                    "duration_days must match inclusive days between planned_start_date and planned_end_date."
+                )
         return self
 
 
@@ -89,6 +113,11 @@ class ActivityResponse(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def duration_days(self) -> int:
+        return (self.planned_end_date - self.planned_start_date).days + 1
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -157,3 +186,142 @@ class MilestoneResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ActivityComparisonItem(BaseModel):
+    """Planned vs actual progress and delay breakdown for one scheduled activity."""
+
+    activity_id: int
+    name: str
+    description: str | None
+    planned_start_date: date
+    planned_end_date: date
+    duration_days: int
+    activity_status: str
+    expected_progress: float
+    actual_progress: float
+    progress_source: str
+    manager_confirmed_progress: float | None = None
+    ai_estimated_progress: float | None = None
+    ai_confidence: float | None = None
+    progress_gap: float
+    variance_days: int
+    comparison_status: str
+    evidence_count: int
+    analysis_count: int
+    explanation: str
+
+
+class ExtractedActivityDraft(BaseModel):
+    """Editable planned construction activity extracted from an uploaded schedule."""
+
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str | None = None
+    planned_start_date: date
+    planned_end_date: date | None = None
+    duration_days: int | None = Field(default=None, ge=1)
+    status: str = Field(default="not_started", min_length=1, max_length=50)
+
+    @field_validator("name", "status")
+    @classmethod
+    def validate_required_strings(cls, value: str) -> str:
+        return _clean_required_text(value, "Field")
+
+    @model_validator(mode="after")
+    def normalize_dates_and_duration(self):
+        if self.planned_end_date is None and self.duration_days is None:
+            raise ValueError("Provide planned_end_date or duration_days.")
+        if self.planned_end_date is None and self.duration_days is not None:
+            self.planned_end_date = self.planned_start_date + timedelta(
+                days=self.duration_days - 1
+            )
+        if self.planned_end_date < self.planned_start_date:
+            raise ValueError("planned_end_date cannot be earlier than planned_start_date.")
+        self.duration_days = (self.planned_end_date - self.planned_start_date).days + 1
+        return self
+
+
+class ExtractedMilestoneDraft(BaseModel):
+    """Editable milestone extracted from an uploaded schedule."""
+
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str | None = None
+    planned_date: date
+    status: str = Field(default="pending", min_length=1, max_length=50)
+
+    @field_validator("name", "status")
+    @classmethod
+    def validate_required_strings(cls, value: str) -> str:
+        return _clean_required_text(value, "Field")
+
+
+class ScheduleExtractedPayload(BaseModel):
+    """Structured schedule extraction preview stored before manager confirmation."""
+
+    activities: list[ExtractedActivityDraft] = Field(default_factory=list)
+    milestones: list[ExtractedMilestoneDraft] = Field(default_factory=list)
+    extraction_notes: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ScheduleUploadDraftUpdateRequest(BaseModel):
+    """Manager edits to an unapproved schedule extraction preview."""
+
+    activities: list[ExtractedActivityDraft] = Field(default_factory=list)
+    milestones: list[ExtractedMilestoneDraft] = Field(default_factory=list)
+    extraction_notes: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ScheduleUploadApproveRequest(BaseModel):
+    """Manager confirmation payload saving approved activities and milestones as baseline."""
+
+    activities: list[ExtractedActivityDraft] = Field(..., min_length=1)
+    milestones: list[ExtractedMilestoneDraft] = Field(default_factory=list)
+    replace_existing_baseline: bool = True
+
+
+class ScheduleUploadResponse(BaseModel):
+    """Metadata, preview draft, and approval state for an uploaded schedule file."""
+
+    id: int
+    project_id: int
+    uploaded_by_id: int | None
+    approved_by_id: int | None
+    original_filename: str
+    file_type: str
+    mime_type: str
+    file_size: int
+    status: str
+    extracted_payload: ScheduleExtractedPayload
+    approved_payload: ScheduleExtractedPayload | None = None
+    provider_name: str | None = None
+    model_name: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+    approved_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectScheduleComparisonResponse(BaseModel):
+    """Project-wide planned vs actual progress and delay summary."""
+
+    project_id: int
+    evaluation_date: date
+    total_activities: int
+    completed_activities: int
+    on_track_activities: int
+    at_risk_activities: int
+    delayed_activities: int
+    not_yet_due_activities: int
+    overall_planned_progress: float
+    overall_actual_progress: float
+    overall_progress_gap: float
+    max_delay_days: int
+    total_milestones: int
+    completed_milestones: int
+    overdue_milestones: int
+    baseline_approved: bool = False
+    latest_schedule_upload: ScheduleUploadResponse | None = None
+    activities: list[ActivityComparisonItem]

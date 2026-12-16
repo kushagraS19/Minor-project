@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import math
 from pathlib import Path
@@ -44,6 +44,8 @@ CANONICAL_MIME_TYPES = {
 
 CHUNK_SIZE = 64 * 1024  # 64 KB
 EARTH_RADIUS_METERS = 6_371_000.0
+MAX_GPS_FIX_AGE_SECONDS = 300
+MAX_GPS_FUTURE_SKEW_SECONDS = 60
 logger = logging.getLogger(__name__)
 
 
@@ -153,8 +155,9 @@ def verify_evidence_location(
     latitude: float | None,
     longitude: float | None,
     gps_accuracy_meters: float | None = None,
+    gps_captured_at: datetime | None = None,
 ) -> LocationVerificationResult:
-    """Evaluate submitted GPS coordinates and accuracy against the project geofence."""
+    """Evaluate client-reported GPS coordinates and accuracy against the project geofence."""
     verified_at = datetime.now(timezone.utc)
     stored_lat = latitude if (latitude is not None and math.isfinite(latitude)) else None
     stored_lon = longitude if (longitude is not None and math.isfinite(longitude)) else None
@@ -164,7 +167,15 @@ def verify_evidence_location(
         else None
     )
 
-    if project.site_latitude is None or project.site_longitude is None:
+    if (
+        project.site_latitude is None
+        or project.site_longitude is None
+        or not math.isfinite(project.site_latitude)
+        or not math.isfinite(project.site_longitude)
+        or project.geofence_radius_meters is None
+        or not math.isfinite(project.geofence_radius_meters)
+        or float(project.geofence_radius_meters) <= 0
+    ):
         return LocationVerificationResult(
             latitude=stored_lat,
             longitude=stored_lon,
@@ -179,6 +190,29 @@ def verify_evidence_location(
             error_code="site_location_not_configured",
             http_status=400,
         )
+
+    if gps_captured_at is not None:
+        normalized_fix_time = (
+            gps_captured_at.replace(tzinfo=timezone.utc)
+            if gps_captured_at.tzinfo is None
+            else gps_captured_at.astimezone(timezone.utc)
+        )
+        age_seconds = (verified_at - normalized_fix_time).total_seconds()
+        if age_seconds > MAX_GPS_FIX_AGE_SECONDS or age_seconds < -MAX_GPS_FUTURE_SKEW_SECONDS:
+            return LocationVerificationResult(
+                latitude=stored_lat,
+                longitude=stored_lon,
+                gps_accuracy_meters=stored_acc,
+                distance_meters=None,
+                status="unverified",
+                verified_at=verified_at,
+                reason=(
+                    "Submitted GPS reading is stale or has an invalid capture timestamp. "
+                    "Acquire a fresh device GPS fix and submit again."
+                ),
+                error_code="gps_stale",
+                http_status=422,
+            )
 
     if stored_lat is None or stored_lon is None:
         return LocationVerificationResult(
@@ -274,12 +308,46 @@ def verify_evidence_location(
         status="verified",
         verified_at=verified_at,
         reason=(
-            f"Verified within {radius:.0f}m geofence "
-            f"({distance:.1f}m from site center, ±{stored_acc:.0f}m accuracy)."
+            f"Client-reported coordinates match within {radius:.0f}m geofence "
+            f"({distance:.1f}m from site center, ±{stored_acc:.0f}m accuracy; "
+            "GPS metadata is not standalone proof of physical presence)."
         ),
         error_code=None,
         http_status=200,
     )
+
+
+async def reverify_project_evidence_locations(
+    db: AsyncSession,
+    project: Project,
+) -> int:
+    """Recompute distance and location verification status for existing evidence after geofence edits."""
+    evidences = list(
+        (
+            await db.execute(
+                select(Evidence).where(Evidence.project_id == project.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    updated_count = 0
+    for item in evidences:
+        result = verify_evidence_location(
+            project,
+            item.latitude,
+            item.longitude,
+            gps_accuracy_meters=item.gps_accuracy_meters,
+        )
+        if (
+            item.distance_meters != result.distance_meters
+            or item.location_verification_status != result.status
+        ):
+            item.distance_meters = result.distance_meters
+            item.location_verification_status = result.status
+            item.verified_at = result.verified_at
+            updated_count += 1
+    return updated_count
 
 
 def _validate_media_file(file: UploadFile) -> tuple[str, str, str, int, str]:
@@ -358,6 +426,7 @@ async def upload_evidence(
     latitude: float | None,
     longitude: float | None,
     gps_accuracy_meters: float | None = None,
+    gps_captured_at: datetime | None = None,
 ) -> Evidence:
     """Validate permissions, activity, geofence accuracy, and file, then save evidence."""
     if user.role != UserRole.SITE_ENGINEER.value:
@@ -385,7 +454,11 @@ async def upload_evidence(
 
     media_type, extension, mime_type, max_bytes, original_filename = _validate_media_file(file)
     verification = verify_evidence_location(
-        project, latitude, longitude, gps_accuracy_meters=gps_accuracy_meters
+        project,
+        latitude,
+        longitude,
+        gps_accuracy_meters=gps_accuracy_meters,
+        gps_captured_at=gps_captured_at,
     )
     if verification.status != "verified":
         logger.warning(

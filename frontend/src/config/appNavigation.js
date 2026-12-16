@@ -7,6 +7,7 @@ import {
   NavProgressIcon,
   NavProjectsIcon,
   NavReportsIcon,
+  NavScheduleIcon,
 } from '../components/ui/Icons';
 
 export const APP_NAV_ITEMS = [
@@ -27,6 +28,15 @@ export const APP_NAV_ITEMS = [
     icon: NavProjectsIcon,
     roles: ['project_manager', 'site_engineer'],
     description: 'Construction projects, schedules, geofences, and engineer assignments.',
+  },
+  {
+    path: '/app/schedule',
+    label: 'Schedule Management',
+    shortLabel: 'Schedule',
+    end: false,
+    icon: NavScheduleIcon,
+    roles: ['project_manager'],
+    description: 'Manage planned activities, durations, milestones, and planned vs actual tracking.',
   },
   {
     path: '/app/evidence',

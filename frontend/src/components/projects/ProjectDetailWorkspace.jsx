@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useAuthSession } from '../../hooks/useAuthSession';
 import {
   assignEngineerToProject,
@@ -35,6 +35,7 @@ function formatDateTime(isoValue) {
 
 export function ProjectDetailWorkspace() {
   const { projectId } = useParams();
+  const location = useLocation();
   const { user, isAuthenticated } = useAuthSession();
 
   const [project, setProject] = useState(null);
@@ -89,6 +90,12 @@ export function ProjectDetailWorkspace() {
   useEffect(() => {
     loadDetails();
   }, [loadDetails]);
+
+  useEffect(() => {
+    if (project && location.hash === '#schedule') {
+      document.getElementById('schedule')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [project, location.hash]);
 
   const assignedIdSet = useMemo(
     () => new Set(assignments.map((item) => Number(item.engineer_id))),
@@ -238,7 +245,13 @@ export function ProjectDetailWorkspace() {
         <Link to="/app/projects" className="project-detail__back">
           &larr; All Projects
         </Link>
-        {user?.role === 'site_engineer' && (
+        {isOwnerManager ? (
+          <a href="#schedule">
+            <Button variant="primary" size="sm">
+              Schedule Management
+            </Button>
+          </a>
+        ) : user?.role === 'site_engineer' && (
           <Link to={`/app/evidence?projectId=${project.id}`}>
             <Button variant="primary" size="sm">
               Submit Evidence
@@ -306,7 +319,9 @@ export function ProjectDetailWorkspace() {
         </PanelBody>
       </Panel>
 
-      <ProjectScheduleSection project={project} isOwnerManager={isOwnerManager} />
+      <section id="schedule" aria-label="Schedule Management">
+        <ProjectScheduleSection project={project} isOwnerManager={isOwnerManager} />
+      </section>
 
       {isOwnerManager && (
       <Panel>

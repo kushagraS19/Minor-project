@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthSession } from '../../hooks/useAuthSession';
 import { fetchProjectsForUser } from '../../services/apiClient';
 import { Badge } from '../ui/Badge';
@@ -20,6 +20,7 @@ function getStatusTone(status) {
 }
 
 export function ProjectsWorkspace() {
+  const navigate = useNavigate();
   const { user, isAuthenticated } = useAuthSession();
   const isManager = user?.role === 'project_manager';
 
@@ -246,20 +247,34 @@ export function ProjectsWorkspace() {
                           </Button>
                         </Link>
                         {isManager ? (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => openEditModal(project)}
-                          >
-                            <PinIcon size={13} />
-                            <span>Edit</span>
-                          </Button>
-                        ) : (
-                          <Link to={`/app/evidence?projectId=${project.id}`}>
-                            <Button variant="primary" size="sm">
-                              Submit Evidence
+                          <>
+                            <Link to={`/app/schedule?projectId=${project.id}`}>
+                              <Button variant="primary" size="sm">
+                                Schedule Management
+                              </Button>
+                            </Link>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => openEditModal(project)}
+                            >
+                              <PinIcon size={13} />
+                              <span>Edit</span>
                             </Button>
-                          </Link>
+                          </>
+                        ) : (
+                          <>
+                            <Link to={`/app/projects/${project.id}#schedule`}>
+                              <Button variant="secondary" size="sm">
+                                Schedule
+                              </Button>
+                            </Link>
+                            <Link to={`/app/evidence?projectId=${project.id}`}>
+                              <Button variant="primary" size="sm">
+                                Submit Evidence
+                              </Button>
+                            </Link>
+                          </>
                         )}
                       </div>
                     </div>
@@ -275,11 +290,17 @@ export function ProjectsWorkspace() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         project={editingProject}
-        onSaved={async (saved, wasEdit) => {
+        onSaved={async (saved, wasEdit, meta = {}) => {
+          if (!wasEdit && meta.uploadedSchedule) {
+            navigate(`/app/schedule?projectId=${saved.id}`);
+            return;
+          }
           setStatusNotice(
-            wasEdit
-              ? `Updated "${saved.name}" (${saved.geofence_radius_meters}m geofence).`
-              : `Created "${saved.name}" with a ${saved.geofence_radius_meters}m site geofence.`
+            meta.scheduleUploadError
+              ? `Created "${saved.name}", but schedule upload failed: ${meta.scheduleUploadError}`
+              : wasEdit
+                ? `Updated "${saved.name}" (${saved.geofence_radius_meters}m geofence).`
+                : `Created "${saved.name}" with a ${saved.geofence_radius_meters}m site geofence.`
           );
           await loadProjects();
         }}

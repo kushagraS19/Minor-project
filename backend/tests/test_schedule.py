@@ -472,3 +472,313 @@ def test_milestone_crud_and_permissions():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_activity_duration_and_planned_vs_actual_comparison_workflow():
+    """Verify activity duration_days derivation, planned vs actual comparison, and permissions."""
+    from app.models.progress_record import ProgressRecord
+
+    suffix = _unique_suffix()
+    pm1 = f"pm_cmp1_{suffix}"
+    pm2 = f"pm_cmp2_{suffix}"
+    eng = f"eng_cmp_{suffix}"
+
+    async def run():
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                _, pm1_tok = await _register_and_login(client, pm1, "project_manager")
+                _, pm2_tok = await _register_and_login(client, pm2, "project_manager")
+                eng_id, eng_tok = await _register_and_login(client, eng, "site_engineer")
+                project_id = await _create_project(client, pm1_tok, "Comparison Project")
+
+                assert (
+                    await client.post(
+                        f"/api/projects/{project_id}/assignments",
+                        headers={"Authorization": f"Bearer {pm1_tok}"},
+                        json={"engineer_id": eng_id},
+                    )
+                ).status_code == 201
+
+                # Create activity using start date + duration_days (10 inclusive days -> May 10)
+                act1_resp = await client.post(
+                    f"/api/projects/{project_id}/activities",
+                    headers={"Authorization": f"Bearer {pm1_tok}"},
+                    json={
+                        "name": "Site Excavation",
+                        "planned_start_date": "2026-05-01",
+                        "duration_days": 10,
+                        "progress": 100.0,
+                        "status": "completed",
+                    },
+                )
+                assert act1_resp.status_code == 201, act1_resp.text
+                act1 = act1_resp.json()
+                assert act1["planned_end_date"] == "2026-05-10"
+                assert act1["duration_days"] == 10
+
+                # Update activity duration_days -> recalculates planned_end_date
+                upd_resp = await client.patch(
+                    f"/api/projects/{project_id}/activities/{act1['id']}",
+                    headers={"Authorization": f"Bearer {pm1_tok}"},
+                    json={"duration_days": 12},
+                )
+                assert upd_resp.status_code == 200
+                assert upd_resp.json()["planned_end_date"] == "2026-05-12"
+                assert upd_resp.json()["duration_days"] == 12
+
+                # Create delayed activity and AI-tracked activity
+                act2_resp = await client.post(
+                    f"/api/projects/{project_id}/activities",
+                    headers={"Authorization": f"Bearer {pm1_tok}"},
+                    json={
+                        "name": "Column Reinforcement",
+                        "planned_start_date": "2026-05-01",
+                        "planned_end_date": "2026-05-10",
+                        "progress": 20.0,
+                        "status": "in_progress",
+                    },
+                )
+                assert act2_resp.status_code == 201
+                act2 = act2_resp.json()
+
+                act3_resp = await client.post(
+                    f"/api/projects/{project_id}/activities",
+                    headers={"Authorization": f"Bearer {pm1_tok}"},
+                    json={
+                        "name": "Slab Shuttering",
+                        "planned_start_date": "2026-05-11",
+                        "planned_end_date": "2026-05-21",
+                        "progress": 0.0,
+                        "status": "in_progress",
+                    },
+                )
+                assert act3_resp.status_code == 201
+                act3 = act3_resp.json()
+
+                # Add one overdue milestone and one completed milestone
+                assert (
+                    await client.post(
+                        f"/api/projects/{project_id}/milestones",
+                        headers={"Authorization": f"Bearer {pm1_tok}"},
+                        json={
+                            "name": "Foundation Inspection",
+                            "planned_date": "2026-05-12",
+                            "status": "completed",
+                            "actual_date": "2026-05-12",
+                        },
+                    )
+                ).status_code == 201
+                assert (
+                    await client.post(
+                        f"/api/projects/{project_id}/milestones",
+                        headers={"Authorization": f"Bearer {pm1_tok}"},
+                        json={"name": "Column Signoff", "planned_date": "2026-05-14"},
+                    )
+                ).status_code == 201
+
+                # Record AI estimate on act3 (50%) and manual confirmation on act2 (40% overriding 20%)
+                async with AsyncSessionLocal() as session:
+                    session.add_all(
+                        [
+                            ProgressRecord(
+                                project_id=project_id,
+                                activity_id=act3["id"],
+                                source="ai_estimate",
+                                progress_percentage=50.0,
+                                confidence_score=0.84,
+                            ),
+                            ProgressRecord(
+                                project_id=project_id,
+                                activity_id=act2["id"],
+                                source="ai_estimate",
+                                progress_percentage=25.0,
+                                confidence_score=0.72,
+                            ),
+                            ProgressRecord(
+                                project_id=project_id,
+                                activity_id=act2["id"],
+                                source="manual_confirmation",
+                                progress_percentage=40.0,
+                            ),
+                        ]
+                    )
+                    await session.commit()
+
+                # Engineer and non-owning manager get 403 on comparison analytics
+                for tok in (eng_tok, pm2_tok):
+                    deny = await client.get(
+                        f"/api/projects/{project_id}/schedule/comparison",
+                        headers={"Authorization": f"Bearer {tok}"},
+                    )
+                    assert deny.status_code == 403
+
+                # Owning manager gets full Planned vs Actual comparison on 2026-05-16
+                cmp_resp = await client.get(
+                    f"/api/projects/{project_id}/schedule/comparison?evaluation_date=2026-05-16",
+                    headers={"Authorization": f"Bearer {pm1_tok}"},
+                )
+                assert cmp_resp.status_code == 200, cmp_resp.text
+                cmp_data = cmp_resp.json()
+                assert cmp_data["total_activities"] == 3
+                assert cmp_data["completed_activities"] == 1
+                assert cmp_data["delayed_activities"] == 1
+                assert cmp_data["on_track_activities"] == 1
+                assert cmp_data["max_delay_days"] == 6
+                assert cmp_data["total_milestones"] == 2
+                assert cmp_data["completed_milestones"] == 1
+                assert cmp_data["overdue_milestones"] == 1
+
+                by_id = {item["activity_id"]: item for item in cmp_data["activities"]}
+                assert by_id[act1["id"]]["comparison_status"] == "completed"
+                assert by_id[act2["id"]]["comparison_status"] == "delayed"
+                assert by_id[act2["id"]]["variance_days"] == 6
+                assert by_id[act2["id"]]["actual_progress"] == 40.0
+                assert by_id[act2["id"]]["progress_source"] == "manual_confirmation"
+                assert by_id[act2["id"]]["ai_estimated_progress"] == 25.0
+                assert by_id[act3["id"]]["comparison_status"] == "on_track"
+                assert by_id[act3["id"]]["actual_progress"] == 50.0
+                assert by_id[act3["id"]]["progress_source"] == "ai_estimate"
+        finally:
+            await _cleanup_users(pm1, pm2, eng)
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_vision_analysis_receives_submitted_schedule_context(tmp_path, monkeypatch):
+    """Ensure existing Gemini vision pipeline receives submitted schedule context."""
+    from io import BytesIO
+    from PIL import Image
+    from app.api.routes.analysis import get_analysis_vision_provider
+    from app.core.config import settings
+    from app.models.progress_record import ProgressRecord
+    from app.schemas.vision import VisionAnalysisRequest, VisionObservationPayload, VisionProviderResponse
+    from app.services.vision_providers import BaseVisionProvider
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    captured_requests: list[VisionAnalysisRequest] = []
+
+    class SpyScheduleVisionProvider(BaseVisionProvider):
+        name = "spy-vision"
+
+        def __init__(self) -> None:
+            super().__init__(model_name="spy-vision-model", timeout_seconds=10.0)
+
+        async def analyze_media(self, request: VisionAnalysisRequest) -> VisionProviderResponse:
+            captured_requests.append(request)
+            obs = VisionObservationPayload(
+                scene_description="Reinforced columns partially visible, framing occluded.",
+                observed_stage="superstructure",
+                components=[
+                    {
+                        "component_type": "Columns",
+                        "assessable": False,
+                        "visual_observation": "Single corner angle only.",
+                        "confidence": 0.4,
+                        "evidence_refs": [request.frames[0].frame_ref],
+                        "visibility_limitations": ["Partial framing"],
+                    }
+                ],
+                visibility_limitations=["Partial view"],
+                missing_visual_evidence=["Other elevations"],
+                overall_confidence=0.4,
+            )
+            return VisionProviderResponse(
+                success=True,
+                provider_name=self.name,
+                model_name=self.model_name,
+                observation=obs,
+                raw_text="{}",
+            )
+
+    suffix = _unique_suffix()
+    pm = f"pm_vis_{suffix}"
+    eng = f"eng_vis_{suffix}"
+
+    async def run():
+        app.dependency_overrides[get_analysis_vision_provider] = lambda: SpyScheduleVisionProvider()
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                _, pm_tok = await _register_and_login(client, pm, "project_manager")
+                eng_id, eng_tok = await _register_and_login(client, eng, "site_engineer")
+
+                proj_resp = await client.post(
+                    "/api/projects",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={
+                        "name": "Schedule Vision Tower",
+                        "site_latitude": 19.0760,
+                        "site_longitude": 72.8777,
+                        "geofence_radius_meters": 200.0,
+                        "planned_start_date": "2026-05-01",
+                        "planned_end_date": "2026-08-01",
+                    },
+                )
+                project_id = proj_resp.json()["id"]
+                await client.post(
+                    f"/api/projects/{project_id}/assignments",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={"engineer_id": eng_id},
+                )
+                act = (
+                    await client.post(
+                        f"/api/projects/{project_id}/activities",
+                        headers={"Authorization": f"Bearer {pm_tok}"},
+                        json={
+                            "name": "Ground Floor Columns",
+                            "planned_start_date": "2026-05-02",
+                            "duration_days": 14,
+                        },
+                    )
+                ).json()
+                await client.post(
+                    f"/api/projects/{project_id}/milestones",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={"name": "Superstructure Frame", "planned_date": "2026-05-20"},
+                )
+
+                buf = BytesIO()
+                Image.new("RGB", (64, 64), color=(120, 120, 120)).save(buf, format="JPEG")
+                ev = (
+                    await client.post(
+                        f"/api/projects/{project_id}/evidence",
+                        headers={"Authorization": f"Bearer {eng_tok}"},
+                        data={
+                            "activity_id": str(act["id"]),
+                            "captured_at": "2026-05-10T10:00:00Z",
+                            "latitude": "19.0760",
+                            "longitude": "72.8777",
+                            "gps_accuracy_meters": "10.0",
+                        },
+                        files={"file": ("col.jpg", buf.getvalue(), "image/jpeg")},
+                    )
+                ).json()
+
+                an_resp = await client.post(
+                    f"/api/projects/{project_id}/evidence/{ev['id']}/analysis?execute=true",
+                    headers={"Authorization": f"Bearer {eng_tok}"},
+                )
+                assert an_resp.status_code == 201, an_resp.text
+                assert an_resp.json()["status"] == "completed"
+                assert len(captured_requests) == 1
+                ctx = captured_requests[0].schedule_context or ""
+                assert "Ground Floor Columns" in ctx
+                assert "14d" in ctx
+                assert "Superstructure Frame" in ctx
+                # Insufficient evidence must NOT invent a progress record
+                async with AsyncSessionLocal() as session:
+                    from sqlalchemy import select
+                    recs = (
+                        await session.execute(
+                            select(ProgressRecord).where(ProgressRecord.project_id == project_id)
+                        )
+                    ).scalars().all()
+                    assert recs == []
+        finally:
+            app.dependency_overrides.clear()
+            await _cleanup_users(pm, eng)
+            await engine.dispose()
+
+    asyncio.run(run())

@@ -13,6 +13,22 @@ export const ACTIVITY_STATUS_OPTIONS = [
   { value: 'completed', label: 'Completed' },
 ];
 
+function computeDurationDays(startStr, endStr) {
+  if (!startStr || !endStr) return '';
+  const start = Date.parse(`${startStr}T00:00:00Z`);
+  const end = Date.parse(`${endStr}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return '';
+  return String(Math.floor((end - start) / 86400000) + 1);
+}
+
+function addDaysToIso(startStr, daysToAdd) {
+  if (!startStr || !Number.isFinite(daysToAdd) || daysToAdd < 1) return '';
+  const start = Date.parse(`${startStr}T00:00:00Z`);
+  if (!Number.isFinite(start)) return '';
+  const target = new Date(start + (daysToAdd - 1) * 86400000);
+  return target.toISOString().slice(0, 10);
+}
+
 function buildInitialForm(activity, project) {
   if (activity) {
     return {
@@ -20,15 +36,22 @@ function buildInitialForm(activity, project) {
       description: activity.description || '',
       planned_start_date: activity.planned_start_date || '',
       planned_end_date: activity.planned_end_date || '',
+      duration_days:
+        activity.duration_days !== undefined && activity.duration_days !== null
+          ? String(activity.duration_days)
+          : computeDurationDays(activity.planned_start_date, activity.planned_end_date),
       progress: String(activity.progress ?? 0),
       status: activity.status || 'not_started',
     };
   }
+  const defaultStart = project?.planned_start_date || '2026-02-01';
+  const defaultEnd = project?.planned_end_date || '2026-03-01';
   return {
     name: '',
     description: '',
-    planned_start_date: project?.planned_start_date || '2026-02-01',
-    planned_end_date: project?.planned_end_date || '2026-03-01',
+    planned_start_date: defaultStart,
+    planned_end_date: defaultEnd,
+    duration_days: computeDurationDays(defaultStart, defaultEnd) || '29',
     progress: '0',
     status: 'not_started',
   };
@@ -139,23 +162,55 @@ export function ActivityFormModal({
             label="Planned Start Date"
             type="date"
             value={form.planned_start_date}
-            onChange={(event) =>
-              setForm((prev) => ({ ...prev, planned_start_date: event.target.value }))
-            }
+            onChange={(event) => {
+              const nextStart = event.target.value;
+              setForm((prev) => ({
+                ...prev,
+                planned_start_date: nextStart,
+                duration_days:
+                  computeDurationDays(nextStart, prev.planned_end_date) || prev.duration_days,
+              }));
+            }}
             required
           />
           <TextInput
             label="Planned End Date"
             type="date"
             value={form.planned_end_date}
-            onChange={(event) =>
-              setForm((prev) => ({ ...prev, planned_end_date: event.target.value }))
-            }
+            onChange={(event) => {
+              const nextEnd = event.target.value;
+              setForm((prev) => ({
+                ...prev,
+                planned_end_date: nextEnd,
+                duration_days:
+                  computeDurationDays(prev.planned_start_date, nextEnd) || prev.duration_days,
+              }));
+            }}
             required
           />
         </div>
 
         <div className="schedule-modal-form__row">
+          <TextInput
+            label="Duration (days)"
+            type="number"
+            min="1"
+            step="1"
+            value={form.duration_days}
+            onChange={(event) => {
+              const raw = event.target.value;
+              const num = Number(raw);
+              setForm((prev) => ({
+                ...prev,
+                duration_days: raw,
+                planned_end_date:
+                  Number.isInteger(num) && num >= 1 && prev.planned_start_date
+                    ? addDaysToIso(prev.planned_start_date, num) || prev.planned_end_date
+                    : prev.planned_end_date,
+              }));
+            }}
+            required
+          />
           <TextInput
             label="Progress (%)"
             type="number"
@@ -168,20 +223,21 @@ export function ActivityFormModal({
             }
             required
           />
-          <SelectInput
-            label="Status"
-            value={form.status}
-            onChange={(event) =>
-              setForm((prev) => ({ ...prev, status: event.target.value }))
-            }
-          >
-            {ACTIVITY_STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </SelectInput>
         </div>
+
+        <SelectInput
+          label="Status"
+          value={form.status}
+          onChange={(event) =>
+            setForm((prev) => ({ ...prev, status: event.target.value }))
+          }
+        >
+          {ACTIVITY_STATUS_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </SelectInput>
 
         <TextArea
           label="Description"

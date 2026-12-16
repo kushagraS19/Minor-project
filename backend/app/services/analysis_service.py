@@ -353,13 +353,60 @@ async def _execute_vision_analysis_stage(
         )
         return failed, None
 
-    # 3. Load and preprocess evidence via Phase 8.2, then build Phase 8.3 request
+    # 3. Load submitted project schedule context and preprocess evidence via Phase 8.2
+    from app.models.milestone import Milestone
+
+    project_activities = list(
+        (
+            await db.execute(
+                select(Activity)
+                .where(Activity.project_id == job.project_id)
+                .order_by(Activity.planned_start_date.asc(), Activity.id.asc())
+                .limit(12)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    project_milestones = list(
+        (
+            await db.execute(
+                select(Milestone)
+                .where(Milestone.project_id == job.project_id)
+                .order_by(Milestone.planned_date.asc(), Milestone.id.asc())
+                .limit(8)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    target_duration = (activity.planned_end_date - activity.planned_start_date).days + 1
+    schedule_parts = [
+        f"Target Activity '{activity.name}' ({activity.planned_start_date.isoformat()} to "
+        f"{activity.planned_end_date.isoformat()}, {target_duration}d, status={activity.status}"
+        f"{', desc=' + activity.description[:120] if activity.description else ''})"
+    ]
+    if project_activities:
+        act_list_str = "; ".join(
+            f"#{a.id} {a.name} [{a.planned_start_date.isoformat()}..{a.planned_end_date.isoformat()}]"
+            for a in project_activities
+        )
+        schedule_parts.append(f"Project Activities: {act_list_str}")
+    if project_milestones:
+        ms_list_str = "; ".join(
+            f"{m.name} (target {m.planned_date.isoformat()}, {m.status})"
+            for m in project_milestones
+        )
+        schedule_parts.append(f"Milestones: {ms_list_str}")
+    schedule_context = " | ".join(schedule_parts)
+
     try:
         vision_request = await asyncio.to_thread(
             preprocess_evidence_for_vision,
             evidence,
             construction_type=project.name,
             activity_name=activity.name,
+            schedule_context=schedule_context,
         )
     except EvidenceNotFoundError:
         failed = await _fail_analysis_job(

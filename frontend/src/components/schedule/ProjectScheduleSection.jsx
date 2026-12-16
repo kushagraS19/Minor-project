@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  deleteProjectActivity,
+  deleteProjectMilestone,
   fetchProjectActivities,
   fetchProjectMilestones,
+  fetchProjectScheduleComparison,
 } from '../../services/apiClient';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -10,6 +14,7 @@ import { Modal } from '../ui/Modal';
 import { Panel, PanelBody, PanelHeader } from '../ui/Panel';
 import { ActivityFormModal } from './ActivityFormModal';
 import { MilestoneFormModal } from './MilestoneFormModal';
+import { ScheduleUploadSection } from './ScheduleUploadSection';
 import './ProjectScheduleSection.css';
 
 function getTodayIsoDate() {
@@ -61,9 +66,11 @@ function formatDateTime(isoValue) {
 export function ProjectScheduleSection({ project, isOwnerManager }) {
   const [activities, setActivities] = useState([]);
   const [milestones, setMilestones] = useState([]);
+  const [comparison, setComparison] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState('');
+  const [deletingKey, setDeletingKey] = useState('');
 
   const [activityFilter, setActivityFilter] = useState('all'); // 'all' | 'overdue' | 'upcoming' | 'completed'
   const [milestoneFilter, setMilestoneFilter] = useState('all'); // 'all' | 'upcoming' | 'completed'
@@ -82,18 +89,64 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
     setLoading(true);
     setLoadError('');
     try {
-      const [actList, msList] = await Promise.all([
+      const [actList, msList, compData] = await Promise.all([
         fetchProjectActivities(project.id),
         fetchProjectMilestones(project.id),
+        isOwnerManager
+          ? fetchProjectScheduleComparison(project.id).catch(() => null)
+          : Promise.resolve(null),
       ]);
       setActivities(Array.isArray(actList) ? actList : []);
       setMilestones(Array.isArray(msList) ? msList : []);
+      setComparison(compData);
     } catch (error) {
       setLoadError(error.message || 'Could not load project schedule.');
     } finally {
       setLoading(false);
     }
-  }, [project?.id]);
+  }, [project?.id, isOwnerManager]);
+
+  const comparisonByActivityId = useMemo(() => {
+    const map = {};
+    if (Array.isArray(comparison?.activities)) {
+      comparison.activities.forEach((item) => {
+        map[item.activity_id] = item;
+      });
+    }
+    return map;
+  }, [comparison]);
+
+  async function handleDeleteActivity(act) {
+    if (!project?.id || deletingKey) return;
+    setDeletingKey(`act-${act.id}`);
+    setLoadError('');
+    setNotice('');
+    try {
+      await deleteProjectActivity(project.id, act.id);
+      setNotice(`Deleted activity "${act.name}".`);
+      await loadSchedule();
+    } catch (err) {
+      setLoadError(err.message || 'Unable to delete activity.');
+    } finally {
+      setDeletingKey('');
+    }
+  }
+
+  async function handleDeleteMilestone(ms) {
+    if (!project?.id || deletingKey) return;
+    setDeletingKey(`ms-${ms.id}`);
+    setLoadError('');
+    setNotice('');
+    try {
+      await deleteProjectMilestone(project.id, ms.id);
+      setNotice(`Deleted milestone "${ms.name}".`);
+      await loadSchedule();
+    } catch (err) {
+      setLoadError(err.message || 'Unable to delete milestone.');
+    } finally {
+      setDeletingKey('');
+    }
+  }
 
   useEffect(() => {
     loadSchedule();
@@ -178,6 +231,13 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
 
   return (
     <div className="project-schedule">
+      {isOwnerManager && (
+        <ScheduleUploadSection
+          project={project}
+          onBaselineApproved={loadSchedule}
+        />
+      )}
+
       {/* 1. Compact Schedule Overview & Activity Management */}
       <Panel>
         <PanelHeader
@@ -217,44 +277,97 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
           )}
 
           {/* Compact 2-column summary metrics on mobile (4-column on tablet+) */}
-          <div className="schedule-overview-grid">
-            <div className="schedule-stat">
-              <span className="schedule-stat__label mono">Activities</span>
-              <div className="schedule-stat__row">
-                <strong className="schedule-stat__val tabular">{scheduleSummary.total}</strong>
-                <span className="schedule-stat__sub mono">
-                  Avg {scheduleSummary.avgProgress}%
-                </span>
+          {isOwnerManager && comparison ? (
+            <div className="schedule-overview-grid">
+              <div className="schedule-stat">
+                <span className="schedule-stat__label mono">Planned vs Actual</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">
+                    {Math.round(comparison.overall_actual_progress)}%
+                  </strong>
+                  <span className="schedule-stat__sub mono">
+                    vs {Math.round(comparison.overall_planned_progress)}% plan
+                  </span>
+                </div>
+              </div>
+              <div className="schedule-stat">
+                <span className="schedule-stat__label mono">Completed</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">
+                    {comparison.completed_activities}/{comparison.total_activities}
+                  </strong>
+                  <span className="schedule-stat__sub mono">
+                    {comparison.on_track_activities} on track
+                  </span>
+                </div>
+              </div>
+              <div
+                className={`schedule-stat ${
+                  comparison.delayed_activities > 0 ? 'schedule-stat--overdue' : ''
+                }`}
+              >
+                <span className="schedule-stat__label mono">Delayed</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">
+                    {comparison.delayed_activities}
+                  </strong>
+                  <span className="schedule-stat__sub mono">
+                    Max {comparison.max_delay_days}d
+                  </span>
+                </div>
+              </div>
+              <div className="schedule-stat">
+                <span className="schedule-stat__label mono">At Risk</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">
+                    {comparison.at_risk_activities}
+                  </strong>
+                  <span className="schedule-stat__sub mono">
+                    {comparison.not_yet_due_activities} upcoming
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="schedule-stat">
-              <span className="schedule-stat__label mono">Completed</span>
-              <div className="schedule-stat__row">
-                <strong className="schedule-stat__val tabular">
-                  {scheduleSummary.completed}
-                </strong>
-                <span className="schedule-stat__sub mono">Done</span>
+          ) : (
+            <div className="schedule-overview-grid">
+              <div className="schedule-stat">
+                <span className="schedule-stat__label mono">Activities</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">{scheduleSummary.total}</strong>
+                  <span className="schedule-stat__sub mono">
+                    Avg {scheduleSummary.avgProgress}%
+                  </span>
+                </div>
+              </div>
+              <div className="schedule-stat">
+                <span className="schedule-stat__label mono">Completed</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">
+                    {scheduleSummary.completed}
+                  </strong>
+                  <span className="schedule-stat__sub mono">Done</span>
+                </div>
+              </div>
+              <div
+                className={`schedule-stat ${
+                  scheduleSummary.overdue > 0 ? 'schedule-stat--overdue' : ''
+                }`}
+              >
+                <span className="schedule-stat__label mono">Overdue</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">{scheduleSummary.overdue}</strong>
+                  <span className="schedule-stat__sub mono">Past end</span>
+                </div>
+              </div>
+              <div className="schedule-stat">
+                <span className="schedule-stat__label mono">Upcoming</span>
+                <div className="schedule-stat__row">
+                  <strong className="schedule-stat__val tabular">{scheduleSummary.upcoming}</strong>
+                  <span className="schedule-stat__sub mono">Scheduled</span>
+                </div>
               </div>
             </div>
-            <div
-              className={`schedule-stat ${
-                scheduleSummary.overdue > 0 ? 'schedule-stat--overdue' : ''
-              }`}
-            >
-              <span className="schedule-stat__label mono">Overdue</span>
-              <div className="schedule-stat__row">
-                <strong className="schedule-stat__val tabular">{scheduleSummary.overdue}</strong>
-                <span className="schedule-stat__sub mono">Past end</span>
-              </div>
-            </div>
-            <div className="schedule-stat">
-              <span className="schedule-stat__label mono">Upcoming</span>
-              <div className="schedule-stat__row">
-                <strong className="schedule-stat__val tabular">{scheduleSummary.upcoming}</strong>
-                <span className="schedule-stat__sub mono">Scheduled</span>
-              </div>
-            </div>
-          </div>
+          )}
 
           {/* Horizontal scrollable filter chips */}
           <div className="schedule-filter-strip" role="tablist" aria-label="Filter activities">
@@ -294,7 +407,19 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
             <div className="schedule-activity-list">
               {visibleActivities.map((act) => {
                 const timing = classifyActivityTiming(act, todayIso);
-                const pct = Math.max(0, Math.min(100, Number(act.progress || 0)));
+                const comp = comparisonByActivityId[act.id] || null;
+                const pct = Math.max(
+                  0,
+                  Math.min(100, Number(comp ? comp.actual_progress : act.progress || 0))
+                );
+                const expectedPct = comp ? Math.round(comp.expected_progress) : null;
+                const displayTone = comp
+                  ? getStatusTone(comp.comparison_status)
+                  : getStatusTone(act.status);
+                const durationLabel =
+                  act.duration_days ||
+                  comp?.duration_days ||
+                  null;
                 return (
                   <article
                     key={act.id}
@@ -303,11 +428,16 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
                     <div className="schedule-activity-row__top">
                       <strong className="schedule-activity-row__name">{act.name}</strong>
                       <div className="schedule-activity-row__badges">
-                        {(timing.key === 'overdue' || timing.key === 'upcoming') && (
+                        {comp && comp.variance_days > 0 && (
+                          <Badge tone={comp.comparison_status === 'delayed' ? 'delayed' : 'at_risk'}>
+                            Delay +{comp.variance_days}d
+                          </Badge>
+                        )}
+                        {!comp && (timing.key === 'overdue' || timing.key === 'upcoming') && (
                           <Badge tone={timing.tone}>{timing.label}</Badge>
                         )}
-                        <Badge tone={getStatusTone(act.status)}>
-                          {formatStatusLabel(act.status)}
+                        <Badge tone={displayTone}>
+                          {comp ? formatStatusLabel(comp.comparison_status) : formatStatusLabel(act.status)}
                         </Badge>
                       </div>
                     </div>
@@ -315,16 +445,36 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
                     <div className="schedule-activity-row__meta mono">
                       <span>
                         {act.planned_start_date} &rarr; {act.planned_end_date}
+                        {durationLabel ? ` (${durationLabel}d)` : ''}
                       </span>
-                      <span className="tabular">{pct}% progress</span>
+                      <span className="tabular">
+                        {comp
+                          ? `Actual ${Math.round(pct)}% · Plan ${expectedPct}%`
+                          : `${pct}% progress`}
+                      </span>
                     </div>
+
+                    {comp && (
+                      <div className="schedule-activity-row__sources mono">
+                        <span>
+                          {comp.progress_source === 'ai_estimate'
+                            ? 'Source: AI Vision Estimate'
+                            : comp.progress_source === 'manual_confirmation'
+                              ? 'Source: Manager Confirmed'
+                              : 'Source: Schedule Progress'}
+                        </span>
+                        <span>
+                          {comp.evidence_count} evidence · {comp.analysis_count} AI analyses
+                        </span>
+                      </div>
+                    )}
 
                     <div className="schedule-progress-track" aria-hidden="true">
                       <div
                         className={`schedule-progress-fill schedule-progress-fill--${
-                          timing.key === 'overdue'
+                          comp?.comparison_status === 'delayed' || timing.key === 'overdue'
                             ? 'delayed'
-                            : timing.key === 'completed'
+                            : comp?.comparison_status === 'completed' || timing.key === 'completed'
                               ? 'on_track'
                               : 'blueprint'
                         }`}
@@ -341,18 +491,36 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
                       >
                         Details
                       </Button>
+                      {!isOwnerManager && (
+                        <Link to={`/app/evidence?projectId=${project.id}&activityId=${act.id}`}>
+                          <Button type="button" variant="primary" size="sm">
+                            Upload Evidence
+                          </Button>
+                        </Link>
+                      )}
                       {isOwnerManager && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            setEditingActivity(act);
-                            setActivityModalOpen(true);
-                          }}
-                        >
-                          Edit
-                        </Button>
+                        <>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              setEditingActivity(act);
+                              setActivityModalOpen(true);
+                            }}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={deletingKey === `act-${act.id}`}
+                            onClick={() => handleDeleteActivity(act)}
+                          >
+                            {deletingKey === `act-${act.id}` ? 'Deleting...' : 'Delete'}
+                          </Button>
+                        </>
                       )}
                     </div>
                   </article>
@@ -464,6 +632,15 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
                         >
                           Edit Milestone
                         </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={deletingKey === `ms-${ms.id}`}
+                          onClick={() => handleDeleteMilestone(ms)}
+                        >
+                          {deletingKey === `ms-${ms.id}` ? 'Deleting...' : 'Delete'}
+                        </Button>
                       </div>
                     )}
                   </article>
@@ -527,6 +704,12 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
                 <span className="project-card__label">Planned End</span>
                 <span className="project-card__value mono">
                   {detailActivity.planned_end_date}
+                </span>
+              </div>
+              <div className="project-detail__stat">
+                <span className="project-card__label">Duration</span>
+                <span className="project-card__value mono">
+                  {detailActivity.duration_days ? `${detailActivity.duration_days} days` : '—'}
                 </span>
               </div>
             </div>

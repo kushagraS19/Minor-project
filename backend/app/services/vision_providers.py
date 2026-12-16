@@ -110,6 +110,7 @@ def build_vision_prompt(request: VisionAnalysisRequest) -> str:
         f"Construction Type (untrusted metadata): [UNTRUSTED_USER_TEXT]{_sanitize_inline_text(request.construction_type)}[/UNTRUSTED_USER_TEXT]",
         f"Activity ID: {request.activity_id if request.activity_id is not None else 'Not specified'}",
         f"Activity Name (untrusted metadata): [UNTRUSTED_USER_TEXT]{_sanitize_inline_text(request.activity_name)}[/UNTRUSTED_USER_TEXT]",
+        f"Submitted Schedule Context (untrusted metadata): [UNTRUSTED_USER_TEXT]{_sanitize_inline_text(request.schedule_context)}[/UNTRUSTED_USER_TEXT]",
         f"Evidence ID: {request.evidence_id if request.evidence_id is not None else 'Not specified'}",
         f"Approved Component Classes: {', '.join(APPROVED_COMPONENT_NAMES)}",
         "Submitted Media Frames:",
@@ -144,6 +145,7 @@ def build_vision_request_from_preprocessed(
     construction_type: str,
     activity_id: int | None = None,
     activity_name: str | None = None,
+    schedule_context: str | None = None,
     evidence_id: int | None = None,
 ) -> VisionAnalysisRequest:
     """Convert Phase 8.2 preprocessed image or video frames into a VisionAnalysisRequest."""
@@ -170,6 +172,7 @@ def build_vision_request_from_preprocessed(
         evidence_id=evidence_id,
         construction_type=construction_type,
         activity_name=activity_name,
+        schedule_context=schedule_context,
         frames=frame_inputs,
     )
 
@@ -179,6 +182,7 @@ def preprocess_evidence_for_vision(
     *,
     construction_type: str,
     activity_name: str | None = None,
+    schedule_context: str | None = None,
     max_dimension: int = DEFAULT_MAX_IMAGE_DIMENSION,
 ) -> VisionAnalysisRequest:
     """Preprocess stored Evidence via Phase 8.2 without modifying the original media file."""
@@ -189,6 +193,7 @@ def preprocess_evidence_for_vision(
         construction_type=construction_type,
         activity_id=evidence.activity_id,
         activity_name=activity_name,
+        schedule_context=schedule_context,
         evidence_id=evidence.id,
     )
 

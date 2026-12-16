@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { createProject, updateProject } from '../../services/apiClient';
+import {
+  createProject,
+  updateProject,
+  uploadProjectScheduleFile,
+} from '../../services/apiClient';
 import { SiteLocationMapPicker } from '../location/SiteLocationMapPicker';
 import { Button } from '../ui/Button';
 import { SelectInput, TextArea, TextInput } from '../ui/Input';
@@ -51,12 +55,14 @@ function buildInitialForm(project) {
 export function ProjectFormModal({ open, onClose, project = null, onSaved }) {
   const isEditing = Boolean(project);
   const [form, setForm] = useState(() => buildInitialForm(project));
+  const [scheduleFile, setScheduleFile] = useState(null);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (open) {
       setForm(buildInitialForm(project));
+      setScheduleFile(null);
       setFormError('');
     }
   }, [open, project]);
@@ -122,9 +128,20 @@ export function ProjectFormModal({ open, onClose, project = null, onSaved }) {
           geofence_radius_meters: radius,
         });
       }
+
+      let scheduleUploadError = '';
+      let uploadedSchedule = null;
+      if (!isEditing && scheduleFile) {
+        try {
+          uploadedSchedule = await uploadProjectScheduleFile(saved.id, scheduleFile);
+        } catch (uploadErr) {
+          scheduleUploadError = uploadErr.message || 'Schedule upload failed.';
+        }
+      }
+
       onClose();
       if (onSaved) {
-        await onSaved(saved, isEditing);
+        await onSaved(saved, isEditing, { uploadedSchedule, scheduleUploadError });
       }
     } catch (error) {
       setFormError(error.message || 'Unable to save project.');
@@ -246,6 +263,24 @@ export function ProjectFormModal({ open, onClose, project = null, onSaved }) {
             setForm((prev) => ({ ...prev, description: event.target.value }))
           }
         />
+
+        {!isEditing && (
+          <div className="ui-field">
+            <label htmlFor="create-project-schedule-file" className="ui-field__label">
+              Upload Initial Schedule (PDF, .xlsx, .csv — optional)
+            </label>
+            <input
+              id="create-project-schedule-file"
+              type="file"
+              accept=".pdf,.xlsx,.csv,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="ui-input"
+              onChange={(event) => setScheduleFile(event.target.files?.[0] || null)}
+            />
+            <span className="ui-field__hint">
+              Uploaded schedules extract into an editable preview for manager approval before saving as baseline.
+            </span>
+          </div>
+        )}
 
         {formError && (
           <div className="projects-banner projects-banner--error" role="alert">

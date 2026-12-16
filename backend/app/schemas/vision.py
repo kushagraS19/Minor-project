@@ -58,6 +58,7 @@ class VisionAnalysisRequest(BaseModel):
     evidence_id: int | None = Field(default=None, gt=0)
     construction_type: str = Field(..., min_length=1)
     activity_name: str | None = None
+    schedule_context: str | None = None
     frames: list[VisionFrameInput] = Field(..., min_length=1)
 
     @field_validator("construction_type")

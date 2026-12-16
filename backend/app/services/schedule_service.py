@@ -1,16 +1,25 @@
-from sqlalchemy import select
+from datetime import date, timedelta
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.activity import Activity
+from app.models.analysis_result import AnalysisResult
+from app.models.evidence import Evidence
 from app.models.milestone import Milestone
+from app.models.progress_record import ProgressRecord
 from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
+from app.models.schedule_upload import ScheduleUpload
 from app.models.user import User, UserRole
 from app.schemas.schedule import (
+    ActivityComparisonItem,
     ActivityCreateRequest,
     ActivityUpdateRequest,
     MilestoneCreateRequest,
     MilestoneUpdateRequest,
+    ProjectScheduleComparisonResponse,
+    ScheduleUploadResponse,
 )
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
 from app.services.rag_indexing_service import sync_project_rag_safely
@@ -157,10 +166,17 @@ async def update_activity(
         raise ActivityNotFoundError("Activity not found.")
 
     updates = activity_data.model_dump(exclude_unset=True)
+    duration_days = updates.pop("duration_days", None)
     new_start = updates.get("planned_start_date", activity.planned_start_date)
+    if duration_days is not None and "planned_end_date" not in updates:
+        updates["planned_end_date"] = new_start + timedelta(days=duration_days - 1)
     new_end = updates.get("planned_end_date", activity.planned_end_date)
     if new_end < new_start:
         raise ScheduleValidationError("planned_end_date cannot be earlier than planned_start_date.")
+    if duration_days is not None and ((new_end - new_start).days + 1) != duration_days:
+        raise ScheduleValidationError(
+            "duration_days must match inclusive days between planned_start_date and planned_end_date."
+        )
 
     for field_name, value in updates.items():
         setattr(activity, field_name, value)
@@ -308,3 +324,208 @@ async def delete_milestone(
     await db.delete(milestone)
     await db.commit()
     await sync_project_rag_safely(project_id)
+
+
+async def get_project_schedule_comparison(
+    db: AsyncSession,
+    project_id: int,
+    user: User,
+    evaluation_date: date | None = None,
+) -> ProjectScheduleComparisonResponse:
+    """Compute live planned vs actual progress and delay summary for an owned project."""
+    from app.services.delay_service import evaluate_activity_delay
+
+    await _verify_project_owner(db, project_id, user)
+    effective_date = evaluation_date or date.today()
+
+    activities = list(
+        (
+            await db.execute(
+                select(Activity)
+                .where(Activity.project_id == project_id)
+                .order_by(Activity.planned_start_date.asc(), Activity.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    milestones = list(
+        (
+            await db.execute(
+                select(Milestone).where(Milestone.project_id == project_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    progress_rows = list(
+        (
+            await db.execute(
+                select(ProgressRecord)
+                .where(ProgressRecord.project_id == project_id)
+                .order_by(ProgressRecord.recorded_at.desc(), ProgressRecord.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    latest_manual_by_act: dict[int, ProgressRecord] = {}
+    latest_ai_by_act: dict[int, ProgressRecord] = {}
+    for rec in progress_rows:
+        if rec.source == "manual_confirmation" and rec.activity_id not in latest_manual_by_act:
+            latest_manual_by_act[rec.activity_id] = rec
+        elif rec.source == "ai_estimate" and rec.activity_id not in latest_ai_by_act:
+            latest_ai_by_act[rec.activity_id] = rec
+
+    evidence_counts = dict(
+        (
+            await db.execute(
+                select(Evidence.activity_id, func.count(Evidence.id))
+                .where(Evidence.project_id == project_id)
+                .group_by(Evidence.activity_id)
+            )
+        ).all()
+    )
+    analysis_counts = dict(
+        (
+            await db.execute(
+                select(AnalysisResult.activity_id, func.count(AnalysisResult.id))
+                .where(
+                    AnalysisResult.project_id == project_id,
+                    AnalysisResult.activity_id.is_not(None),
+                )
+                .group_by(AnalysisResult.activity_id)
+            )
+        ).all()
+    )
+
+    items: list[ActivityComparisonItem] = []
+    counts = {
+        "completed": 0,
+        "on_track": 0,
+        "at_risk": 0,
+        "delayed": 0,
+        "not_yet_due": 0,
+    }
+    weighted_planned_sum = 0.0
+    weighted_actual_sum = 0.0
+    total_weight = 0
+    max_delay_days = 0
+
+    for act in activities:
+        manual_rec = latest_manual_by_act.get(act.id)
+        ai_rec = latest_ai_by_act.get(act.id)
+        authoritative_rec = manual_rec or ai_rec
+        progress_source = (
+            "manual_confirmation"
+            if manual_rec is not None
+            else ("ai_estimate" if ai_rec is not None else "activity_progress")
+        )
+
+        eval_res = evaluate_activity_delay(act, authoritative_rec, effective_date)
+        duration_days = max((act.planned_end_date - act.planned_start_date).days + 1, 1)
+
+        if eval_res.actual_progress >= 100.0 or act.status == "completed":
+            comp_status = "completed"
+            variance_days = 0
+        else:
+            comp_status = eval_res.status.value
+            variance_days = eval_res.variance_days
+
+        counts[comp_status] += 1
+        max_delay_days = max(max_delay_days, variance_days)
+        weighted_planned_sum += eval_res.expected_progress * duration_days
+        weighted_actual_sum += eval_res.actual_progress * duration_days
+        total_weight += duration_days
+
+        items.append(
+            ActivityComparisonItem(
+                activity_id=act.id,
+                name=act.name,
+                description=act.description,
+                planned_start_date=act.planned_start_date,
+                planned_end_date=act.planned_end_date,
+                duration_days=duration_days,
+                activity_status=act.status,
+                expected_progress=eval_res.expected_progress,
+                actual_progress=eval_res.actual_progress,
+                progress_source=progress_source,
+                manager_confirmed_progress=(
+                    float(manual_rec.progress_percentage) if manual_rec is not None else None
+                ),
+                ai_estimated_progress=(
+                    float(ai_rec.progress_percentage) if ai_rec is not None else None
+                ),
+                ai_confidence=(
+                    float(ai_rec.confidence_score)
+                    if ai_rec is not None and ai_rec.confidence_score is not None
+                    else None
+                ),
+                progress_gap=eval_res.progress_gap,
+                variance_days=variance_days,
+                comparison_status=comp_status,
+                evidence_count=int(evidence_counts.get(act.id, 0)),
+                analysis_count=int(analysis_counts.get(act.id, 0)),
+                explanation=eval_res.explanation,
+            )
+        )
+
+    overall_planned = round(weighted_planned_sum / total_weight, 2) if total_weight else 0.0
+    overall_actual = round(weighted_actual_sum / total_weight, 2) if total_weight else 0.0
+    overall_gap = round(overall_planned - overall_actual, 2)
+
+    completed_ms = sum(
+        1 for ms in milestones if ms.status == "completed" or ms.actual_date is not None
+    )
+    overdue_ms = sum(
+        1
+        for ms in milestones
+        if ms.status != "completed"
+        and ms.actual_date is None
+        and ms.planned_date < effective_date
+    )
+
+    latest_upload = (
+        await db.execute(
+            select(ScheduleUpload)
+            .where(ScheduleUpload.project_id == project_id)
+            .order_by(ScheduleUpload.created_at.desc(), ScheduleUpload.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    has_approved_upload = (
+        await db.execute(
+            select(ScheduleUpload.id)
+            .where(
+                ScheduleUpload.project_id == project_id,
+                ScheduleUpload.status == "approved",
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none() is not None
+
+    return ProjectScheduleComparisonResponse(
+        project_id=project_id,
+        evaluation_date=effective_date,
+        total_activities=len(activities),
+        completed_activities=counts["completed"],
+        on_track_activities=counts["on_track"],
+        at_risk_activities=counts["at_risk"],
+        delayed_activities=counts["delayed"],
+        not_yet_due_activities=counts["not_yet_due"],
+        overall_planned_progress=overall_planned,
+        overall_actual_progress=overall_actual,
+        overall_progress_gap=overall_gap,
+        max_delay_days=max_delay_days,
+        total_milestones=len(milestones),
+        completed_milestones=completed_ms,
+        overdue_milestones=overdue_ms,
+        baseline_approved=has_approved_upload or bool(activities),
+        latest_schedule_upload=(
+            ScheduleUploadResponse.model_validate(latest_upload)
+            if latest_upload is not None
+            else None
+        ),
+        activities=items,
+    )

@@ -65,6 +65,7 @@ async def submit_evidence(
     latitude: float | None = Form(default=None),
     longitude: float | None = Form(default=None),
     gps_accuracy_meters: float | None = Form(default=None),
+    gps_captured_at: datetime | None = Form(default=None),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -81,6 +82,7 @@ async def submit_evidence(
             latitude=latitude,
             longitude=longitude,
             gps_accuracy_meters=gps_accuracy_meters,
+            gps_captured_at=gps_captured_at,
         )
     except (
         ProjectNotFoundError,
