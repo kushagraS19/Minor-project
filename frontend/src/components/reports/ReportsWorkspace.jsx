@@ -180,16 +180,24 @@ export function ReportsWorkspace() {
       const history = historyByActivity[act.id] || [];
       const manuals = history.filter((r) => r.source === 'manual_confirmation');
       const ais = history.filter((r) => r.source === 'ai_estimate');
+      const approvedAis = ais.filter(
+        (r) => r.approval_status === 'approved' || r.approval_status === 'corrected'
+      );
       const latestManual = manuals.length > 0 ? manuals[manuals.length - 1] : null;
       const latestAi = ais.length > 0 ? ais[ais.length - 1] : null;
+      const latestApprovedAi =
+        approvedAis.length > 0 ? approvedAis[approvedAis.length - 1] : null;
 
       let authoritativePct = Number(act.progress || 0);
       let authoritySource = 'schedule';
       if (latestManual) {
         authoritativePct = Number(latestManual.progress_percentage);
         authoritySource = 'manual_confirmation';
-      } else if (latestAi) {
-        authoritativePct = Number(latestAi.progress_percentage);
+      } else if (latestApprovedAi) {
+        authoritativePct = Number(
+          latestApprovedAi.approved_progress_percentage ??
+            latestApprovedAi.progress_percentage
+        );
         authoritySource = 'ai_estimate';
       }
 
@@ -505,7 +513,13 @@ export function ReportsWorkspace() {
                       </div>
 
                       <div className="reports-kv reports-kv--ai">
-                        <span className="reports-kv__label">AI Estimate (Advisory)</span>
+                        <span className="reports-kv__label">
+                          AI Estimate (
+                          {latestAi
+                            ? formatLabel(latestAi.approval_status || 'pending_approval')
+                            : 'Advisory'}
+                          )
+                        </span>
                         <strong className="reports-kv__val mono">
                           {latestAi
                             ? formatPct(latestAi.progress_percentage)
@@ -514,11 +528,15 @@ export function ReportsWorkspace() {
                               : 'No AI estimate'}
                         </strong>
                         <span className="reports-kv__meta">
-                          {vision
-                            ? `${formatLabel(vision.observed_stage)} · Conf. ${formatRatioPct(
-                                vision.overall_confidence
-                              )}`
-                            : 'No vision result'}
+                          {latestAi?.approval_status === 'pending_approval'
+                            ? 'Pending manager approval — excluded from official progress'
+                            : latestAi?.reviewed_at
+                              ? `Reviewed ${formatTimestamp(latestAi.reviewed_at)}`
+                              : vision
+                                ? `${formatLabel(vision.observed_stage)} · Conf. ${formatRatioPct(
+                                    vision.overall_confidence
+                                  )}`
+                                : 'No vision result'}
                         </span>
                       </div>
                     </div>

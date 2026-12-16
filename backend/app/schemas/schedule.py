@@ -203,6 +203,7 @@ class ActivityComparisonItem(BaseModel):
     progress_source: str
     manager_confirmed_progress: float | None = None
     ai_estimated_progress: float | None = None
+    ai_approval_status: str | None = None
     ai_confidence: float | None = None
     progress_gap: float
     variance_days: int

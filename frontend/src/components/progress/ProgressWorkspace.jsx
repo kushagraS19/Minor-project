@@ -22,6 +22,7 @@ import { CheckShieldIcon } from '../ui/Icons';
 import { SelectInput } from '../ui/Input';
 import { Panel, PanelBody, PanelHeader } from '../ui/Panel';
 import { ConfirmProgressModal } from './ConfirmProgressModal';
+import { ReviewAiProgressModal } from './ReviewAiProgressModal';
 import './ProgressWorkspace.css';
 
 function TrendChart({ records }) {
@@ -124,8 +125,9 @@ export function ProgressWorkspace() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Inspection & confirmation modals
+  // Inspection, confirmation & AI review modals
   const [confirmTargetActivity, setConfirmTargetActivity] = useState(null);
+  const [reviewTarget, setReviewTarget] = useState(null);
   const [inspectEvidenceId, setInspectEvidenceId] = useState(null);
   const [inspectResult, setInspectResult] = useState(null);
 
@@ -251,15 +253,22 @@ export function ProgressWorkspace() {
   }, [analysisResults]);
 
   // Compute authoritative progress authority per activity:
-  // latest manual_confirmation > latest ai_estimate > activity.progress fallback
+  // latest manual_confirmation > latest approved/corrected ai_estimate > activity.progress fallback
   const activitySummaries = useMemo(() => {
     return activities.map((act) => {
       const history = historyByActivity[act.id] || [];
       const manualRecords = history.filter((r) => r.source === 'manual_confirmation');
       const aiRecords = history.filter((r) => r.source === 'ai_estimate');
+      const approvedAiRecords = aiRecords.filter(
+        (r) => r.approval_status === 'approved' || r.approval_status === 'corrected'
+      );
       const latestManual =
         manualRecords.length > 0 ? manualRecords[manualRecords.length - 1] : null;
       const latestAi = aiRecords.length > 0 ? aiRecords[aiRecords.length - 1] : null;
+      const latestApprovedAi =
+        approvedAiRecords.length > 0
+          ? approvedAiRecords[approvedAiRecords.length - 1]
+          : null;
 
       let authoritativePct = Number(act.progress || 0);
       let authoritativeSource = 'schedule_default';
@@ -269,10 +278,12 @@ export function ProgressWorkspace() {
         authoritativePct = Number(latestManual.progress_percentage);
         authoritativeSource = 'manual_confirmation';
         authoritativeRecord = latestManual;
-      } else if (latestAi) {
-        authoritativePct = Number(latestAi.progress_percentage);
+      } else if (latestApprovedAi) {
+        authoritativePct = Number(
+          latestApprovedAi.approved_progress_percentage ?? latestApprovedAi.progress_percentage
+        );
         authoritativeSource = 'ai_estimate';
-        authoritativeRecord = latestAi;
+        authoritativeRecord = latestApprovedAi;
       }
 
       return {
@@ -280,6 +291,7 @@ export function ProgressWorkspace() {
         history,
         latestManual,
         latestAi,
+        latestApprovedAi,
         authoritativePct,
         authoritativeSource,
         authoritativeRecord,
@@ -541,14 +553,18 @@ export function ProgressWorkspace() {
                               ? 'on_track'
                               : authoritativeSource === 'ai_estimate'
                                 ? 'blueprint'
-                                : 'neutral'
+                                : latestAi?.approval_status === 'pending_approval'
+                                  ? 'at_risk'
+                                  : 'neutral'
                           }
                         >
                           {authoritativeSource === 'manual_confirmation'
-                            ? 'Authoritative: Confirmed'
+                            ? 'Authoritative: Approved'
                             : authoritativeSource === 'ai_estimate'
-                              ? 'Authoritative: AI Est.'
-                              : 'No Progress Record'}
+                              ? 'Approved AI Est.'
+                              : latestAi?.approval_status === 'pending_approval'
+                                ? 'AI Pending Approval'
+                                : 'No Approved Progress'}
                         </Badge>
                       </div>
 
@@ -590,7 +606,11 @@ export function ProgressWorkspace() {
 
                         <div className="progress-kv progress-kv--ai">
                           <span className="progress-kv__label">
-                            AI Estimate (Advisory)
+                            AI Estimate (
+                            {latestAi
+                              ? formatLabel(latestAi.approval_status || 'pending_approval')
+                              : 'Advisory'}
+                            )
                           </span>
                           <strong className="progress-kv__val mono">
                             {latestAi
@@ -600,12 +620,16 @@ export function ProgressWorkspace() {
                                 : 'No AI estimate'}
                           </strong>
                           <span className="progress-kv__meta">
-                            {latestAi?.confidence_score !== null &&
-                            latestAi?.confidence_score !== undefined
-                              ? `Conf. ${formatRatioPct(latestAi.confidence_score)}`
-                              : agg
-                                ? `Coverage ${formatRatioPct(agg.effective_coverage_ratio)}`
-                                : 'Vision pipeline not run'}
+                            {latestAi?.reviewed_at
+                              ? `Reviewed ${formatTimestamp(latestAi.reviewed_at)}`
+                              : latestAi?.approval_status === 'pending_approval'
+                                ? 'Awaiting manager approval'
+                                : latestAi?.confidence_score !== null &&
+                                    latestAi?.confidence_score !== undefined
+                                  ? `Conf. ${formatRatioPct(latestAi.confidence_score)}`
+                                  : agg
+                                    ? `Coverage ${formatRatioPct(agg.effective_coverage_ratio)}`
+                                    : 'Vision pipeline not run'}
                           </span>
                         </div>
                       </div>
@@ -645,6 +669,15 @@ export function ProgressWorkspace() {
                       )}
 
                       <div className="progress-card__actions">
+                        {latestAi?.evidence_id && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setInspectEvidenceId(latestAi.evidence_id)}
+                          >
+                            Inspect Evidence
+                          </Button>
+                        )}
                         {latestResult && (
                           <Button
                             variant="secondary"
@@ -654,9 +687,30 @@ export function ProgressWorkspace() {
                             Aggregation Details
                           </Button>
                         )}
+                        {isOwnerManager && latestAi && (
+                          <Button
+                            variant={
+                              latestAi.approval_status === 'pending_approval'
+                                ? 'primary'
+                                : 'secondary'
+                            }
+                            size="sm"
+                            onClick={() =>
+                              setReviewTarget({ activity, record: latestAi })
+                            }
+                          >
+                            {latestAi.approval_status === 'pending_approval'
+                              ? 'Approve / Correct AI'
+                              : 'Review AI Estimate'}
+                          </Button>
+                        )}
                         {isOwnerManager && (
                           <Button
-                            variant="primary"
+                            variant={
+                              latestAi?.approval_status === 'pending_approval'
+                                ? 'secondary'
+                                : 'primary'
+                            }
                             size="sm"
                             onClick={() => setConfirmTargetActivity(activity)}
                           >
@@ -732,6 +786,20 @@ export function ProgressWorkspace() {
                         <Badge tone={isManual ? 'on_track' : 'blueprint'}>
                           {isManual ? 'Manager Confirmed' : 'AI Estimate'}
                         </Badge>
+                        {!isManual && rec.approval_status && (
+                          <Badge
+                            tone={
+                              rec.approval_status === 'approved' ||
+                              rec.approval_status === 'corrected'
+                                ? 'on_track'
+                                : rec.approval_status === 'rejected'
+                                  ? 'delayed'
+                                  : 'at_risk'
+                            }
+                          >
+                            {formatLabel(rec.approval_status)}
+                          </Badge>
+                        )}
                         <strong className="progress-history-pct mono tabular">
                           {formatPct(rec.progress_percentage)}
                         </strong>
@@ -753,13 +821,29 @@ export function ProgressWorkspace() {
                       <span className="mono progress-history-ref">
                         {isManual
                           ? `Confirmed by user #${rec.recorded_by_id ?? '—'}`
-                          : rec.confidence_score !== null &&
-                              rec.confidence_score !== undefined
-                            ? `Confidence ${formatRatioPct(rec.confidence_score)}`
-                            : 'AI Snapshot'}
+                          : rec.reviewed_at
+                            ? `Reviewed by user #${rec.reviewed_by_id ?? '—'} · ${formatTimestamp(rec.reviewed_at)}`
+                            : rec.confidence_score !== null &&
+                                rec.confidence_score !== undefined
+                              ? `Confidence ${formatRatioPct(rec.confidence_score)} · Pending approval`
+                              : 'AI Snapshot · Pending approval'}
                       </span>
 
                       <div className="progress-card__actions">
+                        {isOwnerManager && !isManual && activityMap[rec.activity_id] && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              setReviewTarget({
+                                activity: activityMap[rec.activity_id],
+                                record: rec,
+                              })
+                            }
+                          >
+                            Review
+                          </Button>
+                        )}
                         {rec.evidence_id && (
                           <Button
                             variant="secondary"
@@ -813,6 +897,23 @@ export function ProgressWorkspace() {
               activityMap[saved.activity_id]?.name || `Activity #${saved.activity_id}`
             }".`
           );
+          await loadProgressWorkspace();
+        }}
+      />
+
+      <ReviewAiProgressModal
+        open={Boolean(reviewTarget)}
+        onClose={() => setReviewTarget(null)}
+        projectId={selectedProjectId}
+        activity={reviewTarget?.activity || null}
+        aiRecord={reviewTarget?.record || null}
+        onInspectEvidence={(evId) => setInspectEvidenceId(evId)}
+        onReviewed={async (saved) => {
+          const decisionLabel = formatLabel(saved?.ai_record?.approval_status || 'reviewed');
+          const actName =
+            activityMap[saved?.ai_record?.activity_id]?.name ||
+            `Activity #${saved?.ai_record?.activity_id}`;
+          setNotice(`AI progress estimate for "${actName}" marked ${decisionLabel}.`);
           await loadProgressWorkspace();
         }}
       />

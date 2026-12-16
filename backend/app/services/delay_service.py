@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.activity import Activity
@@ -136,7 +136,7 @@ async def _get_latest_progress_record(
     project_id: int,
     activity_id: int,
 ) -> ProgressRecord | None:
-    """Select authoritative progress record: manager-confirmed takes precedence over AI estimates."""
+    """Select authoritative approved progress record (manual confirmation or approved AI)."""
     manual_result = await db.execute(
         select(ProgressRecord)
         .where(
@@ -156,6 +156,10 @@ async def _get_latest_progress_record(
         .where(
             ProgressRecord.project_id == project_id,
             ProgressRecord.activity_id == activity_id,
+            or_(
+                ProgressRecord.source == "manual_confirmation",
+                ProgressRecord.approval_status.in_(("approved", "corrected")),
+            ),
         )
         .order_by(ProgressRecord.recorded_at.desc(), ProgressRecord.id.desc())
         .limit(1)

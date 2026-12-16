@@ -585,6 +585,8 @@ def test_activity_duration_and_planned_vs_actual_comparison_workflow():
                                 project_id=project_id,
                                 activity_id=act3["id"],
                                 source="ai_estimate",
+                                approval_status="approved",
+                                approved_progress_percentage=50.0,
                                 progress_percentage=50.0,
                                 confidence_score=0.84,
                             ),

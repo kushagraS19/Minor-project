@@ -2,6 +2,7 @@ import asyncio
 import uuid
 
 import httpx
+import pytest
 from sqlalchemy import delete
 
 from app.core.config import settings
@@ -489,6 +490,165 @@ def test_latest_progress_prefers_manual_confirmation_and_falls_back_to_ai(
                 ).status_code == 404
         finally:
             await _cleanup_users(pm, other_pm, eng, unassigned_eng)
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_manager_approval_correction_rejection_and_delay_gating(tmp_path, monkeypatch):
+    """Verify AI estimates stay pending until manager review, and only approved progress affects reports/delays."""
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    suffix = _unique_suffix()
+    pm = f"pm_apv_{suffix}"
+    other_pm = f"pm2_apv_{suffix}"
+    eng = f"eng_apv_{suffix}"
+
+    async def run():
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                pm_id, pm_token = await _register_and_login(client, pm, "project_manager")
+                _, other_pm_token = await _register_and_login(client, other_pm, "project_manager")
+                eng_id, eng_token = await _register_and_login(client, eng, "site_engineer")
+
+                project_id, activity_id, evidence_id = await _setup_project_activity_and_evidence(
+                    client, pm_token, eng_id, eng_token
+                )
+
+                # Create 2 completed AI jobs so we can test rejection + approval/correction
+                async with AsyncSessionLocal() as session:
+                    job_reject = AnalysisJob(
+                        evidence_id=evidence_id,
+                        project_id=project_id,
+                        activity_id=activity_id,
+                        requested_by_id=eng_id,
+                        status="completed",
+                        provider_name="gemini-vision",
+                    )
+                    job_approve = AnalysisJob(
+                        evidence_id=evidence_id,
+                        project_id=project_id,
+                        activity_id=activity_id,
+                        requested_by_id=eng_id,
+                        status="completed",
+                        provider_name="gemini-vision",
+                    )
+                    session.add_all([job_reject, job_approve])
+                    await session.commit()
+                    await session.refresh(job_reject)
+                    await session.refresh(job_approve)
+
+                    ai_reject = await create_ai_progress_record(
+                        session, job_reject.id, 90.0, confidence_score=0.88, notes="AI est 1"
+                    )
+                    ai_approve = await create_ai_progress_record(
+                        session, job_approve.id, 72.0, confidence_score=0.91, notes="AI est 2"
+                    )
+                    ai_reject_id = ai_reject.id
+                    ai_approve_id = ai_approve.id
+                    assert ai_reject.approval_status == "pending_approval"
+                    assert ai_approve.approval_status == "pending_approval"
+
+                # Before manager review: schedule comparison & delay evaluation exclude unapproved AI estimate
+                comp_pending = await client.get(
+                    f"/api/projects/{project_id}/schedule/comparison",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    params={"evaluation_date": "2026-06-15"},
+                )
+                assert comp_pending.status_code == 200
+                comp_item_pending = comp_pending.json()["activities"][0]
+                assert comp_item_pending["actual_progress"] == pytest.approx(0.0)
+                assert comp_item_pending["ai_estimated_progress"] == pytest.approx(72.0)
+                assert comp_item_pending["ai_approval_status"] == "pending_approval"
+
+                delay_pending = await client.post(
+                    f"/api/projects/{project_id}/activities/{activity_id}/delay-assessment",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={"evaluation_date": "2026-06-15"},
+                )
+                assert delay_pending.status_code in (200, 201)
+                assert delay_pending.json()["actual_progress"] == pytest.approx(0.0)
+
+                # Site engineer & other manager cannot review AI estimates
+                assert (
+                    await client.post(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress/{ai_reject_id}/review",
+                        headers={"Authorization": f"Bearer {eng_token}"},
+                        json={"decision": "approved"},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.post(
+                        f"/api/projects/{project_id}/activities/{activity_id}/progress/{ai_reject_id}/review",
+                        headers={"Authorization": f"Bearer {other_pm_token}"},
+                        json={"decision": "approved"},
+                    )
+                ).status_code == 403
+
+                # Manager rejects the inflated 90% estimate -> still does NOT alter official progress/delays
+                rej_resp = await client.post(
+                    f"/api/projects/{project_id}/activities/{activity_id}/progress/{ai_reject_id}/review",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={"decision": "rejected", "notes": "Overestimated column completion."},
+                )
+                assert rej_resp.status_code == 200
+                rej_body = rej_resp.json()
+                assert rej_body["ai_record"]["approval_status"] == "rejected"
+                assert rej_body["ai_record"]["reviewed_by_id"] == pm_id
+                assert rej_body["ai_record"]["reviewed_at"] is not None
+                assert rej_body["ai_record"]["approved_progress_percentage"] is None
+                assert rej_body["approved_record"] is None
+
+                delay_after_reject = await client.post(
+                    f"/api/projects/{project_id}/activities/{activity_id}/delay-assessment",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={"evaluation_date": "2026-06-15"},
+                )
+                assert delay_after_reject.status_code in (200, 201)
+                assert delay_after_reject.json()["actual_progress"] == pytest.approx(0.0)
+
+                # Manager corrects 72% AI estimate -> 65% and records reviewer + timestamp
+                corr_resp = await client.post(
+                    f"/api/projects/{project_id}/activities/{activity_id}/progress/{ai_approve_id}/review",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={
+                        "decision": "corrected",
+                        "progress_percentage": 65.0,
+                        "notes": "Verified on site; corrected from 72% to 65%.",
+                    },
+                )
+                assert corr_resp.status_code == 200
+                corr_body = corr_resp.json()
+                assert corr_body["ai_record"]["approval_status"] == "corrected"
+                assert corr_body["ai_record"]["reviewed_by_id"] == pm_id
+                assert corr_body["ai_record"]["reviewed_at"] is not None
+                assert corr_body["ai_record"]["approved_progress_percentage"] == pytest.approx(65.0)
+                assert corr_body["ai_record"]["progress_percentage"] == pytest.approx(72.0)
+                assert corr_body["approved_record"] is not None
+                assert corr_body["approved_record"]["source"] == "manual_confirmation"
+                assert corr_body["approved_record"]["progress_percentage"] == pytest.approx(65.0)
+                assert corr_body["approved_record"]["evidence_id"] == evidence_id
+
+                # Delay assessment & schedule comparison now use manager-approved 65.0%
+                delay_after_approve = await client.post(
+                    f"/api/projects/{project_id}/activities/{activity_id}/delay-assessment",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={"evaluation_date": "2026-06-15"},
+                )
+                assert delay_after_approve.status_code in (200, 201)
+                assert delay_after_approve.json()["actual_progress"] == pytest.approx(65.0)
+
+                comp_after = await client.get(
+                    f"/api/projects/{project_id}/schedule/comparison",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    params={"evaluation_date": "2026-06-15"},
+                )
+                assert comp_after.status_code == 200
+                comp_item_after = comp_after.json()["activities"][0]
+                assert comp_item_after["actual_progress"] == pytest.approx(65.0)
+                assert comp_item_after["ai_approval_status"] == "corrected"
+        finally:
+            await _cleanup_users(pm, other_pm, eng)
             await engine.dispose()
 
     asyncio.run(run())

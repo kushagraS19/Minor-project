@@ -71,6 +71,7 @@ class User(Base):
     )
     progress_records = relationship(
         "ProgressRecord",
+        foreign_keys="ProgressRecord.recorded_by_id",
         back_populates="recorded_by",
         passive_deletes=True,
     )

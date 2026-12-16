@@ -534,6 +534,16 @@ export async function confirmActivityProgress(projectId, activityId, payload) {
   });
 }
 
+export async function reviewAiProgressRecord(projectId, activityId, recordId, payload) {
+  return apiRequest(
+    `/api/projects/${projectId}/activities/${activityId}/progress/${recordId}/review`,
+    {
+      method: 'POST',
+      body: payload,
+    }
+  );
+}
+
 export async function fetchProjectDelayAssessments(projectId, filters = {}) {
   const params = new URLSearchParams();
   if (filters.activityId) params.set('activity_id', String(filters.activityId));
