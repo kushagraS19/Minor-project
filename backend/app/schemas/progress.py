@@ -46,6 +46,7 @@ class ProgressRecordResponse(BaseModel):
     activity_id: int
     evidence_id: int | None
     analysis_job_id: int | None
+    schedule_version_id: int | None = None
     recorded_by_id: int | None
     source: ProgressSource
     approval_status: ProgressApprovalStatus = ProgressApprovalStatus.PENDING_APPROVAL

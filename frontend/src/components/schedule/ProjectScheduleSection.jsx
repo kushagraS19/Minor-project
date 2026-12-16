@@ -242,7 +242,11 @@ export function ProjectScheduleSection({ project, isOwnerManager }) {
       <Panel>
         <PanelHeader
           title="Project Schedule & Activities"
-          subtitle="Chronological work schedule with planned dates, progress, and overdue alerts."
+          subtitle={
+            comparison?.current_baseline_version
+              ? `Driven by approved baseline v${comparison.current_baseline_version.version_number}.`
+              : 'Chronological work schedule with planned dates, progress, and overdue alerts.'
+          }
           actions={
             isOwnerManager && (
               <Button

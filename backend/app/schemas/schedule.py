@@ -283,10 +283,12 @@ class ScheduleUploadApproveRequest(BaseModel):
 
 
 class ScheduleUploadResponse(BaseModel):
-    """Metadata, preview draft, and approval state for an uploaded schedule file."""
+    """Metadata, version tracking, preview draft, and approval state for an uploaded schedule."""
 
     id: int
     project_id: int
+    version_number: int = 1
+    is_current_baseline: bool = False
     uploaded_by_id: int | None
     approved_by_id: int | None
     original_filename: str
@@ -301,8 +303,46 @@ class ScheduleUploadResponse(BaseModel):
     error_message: str | None = None
     created_at: datetime
     approved_at: datetime | None = None
+    superseded_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ScheduleActivityDiffItem(BaseModel):
+    """Comparison row for one activity between two schedule versions."""
+
+    name: str
+    change_type: str
+    baseline_start_date: date | None = None
+    baseline_end_date: date | None = None
+    baseline_duration_days: int | None = None
+    target_start_date: date | None = None
+    target_end_date: date | None = None
+    target_duration_days: int | None = None
+    duration_delta_days: int | None = None
+
+
+class ScheduleMilestoneDiffItem(BaseModel):
+    """Comparison row for one milestone between two schedule versions."""
+
+    name: str
+    change_type: str
+    baseline_date: date | None = None
+    target_date: date | None = None
+
+
+class ScheduleVersionComparisonResponse(BaseModel):
+    """Structured diff comparing two schedule versions for the same project."""
+
+    project_id: int
+    base_version: ScheduleUploadResponse
+    target_version: ScheduleUploadResponse
+    added_activities: int
+    removed_activities: int
+    modified_activities: int
+    unchanged_activities: int
+    activity_diffs: list[ScheduleActivityDiffItem]
+    milestone_diffs: list[ScheduleMilestoneDiffItem]
 
 
 class ProjectScheduleComparisonResponse(BaseModel):
@@ -324,5 +364,6 @@ class ProjectScheduleComparisonResponse(BaseModel):
     completed_milestones: int
     overdue_milestones: int
     baseline_approved: bool = False
+    current_baseline_version: ScheduleUploadResponse | None = None
     latest_schedule_upload: ScheduleUploadResponse | None = None
     activities: list[ActivityComparisonItem]

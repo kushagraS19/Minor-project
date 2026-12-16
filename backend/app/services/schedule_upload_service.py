@@ -11,7 +11,7 @@ import zipfile
 import zlib
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -27,9 +27,13 @@ from app.models.user import User
 from app.schemas.schedule import (
     ExtractedActivityDraft,
     ExtractedMilestoneDraft,
+    ScheduleActivityDiffItem,
     ScheduleExtractedPayload,
+    ScheduleMilestoneDiffItem,
     ScheduleUploadApproveRequest,
     ScheduleUploadDraftUpdateRequest,
+    ScheduleUploadResponse,
+    ScheduleVersionComparisonResponse,
 )
 from app.services.ai_factory import get_llm_provider
 from app.services.ai_providers import BaseLLMProvider, DisabledLLMProvider
@@ -608,8 +612,20 @@ async def upload_and_extract_schedule(
     target_path.parent.mkdir(parents=True, exist_ok=True)
     target_path.write_bytes(raw_bytes)
 
+    next_version = int(
+        (
+            await db.execute(
+                select(func.coalesce(func.max(ScheduleUpload.version_number), 0)).where(
+                    ScheduleUpload.project_id == project_id
+                )
+            )
+        ).scalar_one()
+    ) + 1
+
     upload_record = ScheduleUpload(
         project_id=project_id,
+        version_number=next_version,
+        is_current_baseline=False,
         uploaded_by_id=user.id,
         original_filename=original_filename[:255],
         file_type=file_type,
@@ -697,13 +713,38 @@ async def approve_schedule_upload(
     user: User,
     approval_data: ScheduleUploadApproveRequest,
 ) -> ScheduleUpload:
-    """Confirm manager-reviewed schedule and persist activities and milestones as project baseline."""
+    """Confirm manager-reviewed schedule as a new immutable baseline version."""
     await _verify_project_owner(db, project_id, user)
     upload = await _get_schedule_upload_or_404(db, project_id, upload_id)
+    if upload.status == "approved":
+        raise ScheduleUploadStateError(
+            "Approved schedule baseline versions are immutable. Upload a new revision to create a new version."
+        )
     if upload.status not in ("extracted", "rejected"):
         raise ScheduleUploadStateError(
             f"Schedule upload is already '{upload.status}'."
         )
+
+    now = datetime.now(timezone.utc)
+    previous_baselines = list(
+        (
+            await db.execute(
+                select(ScheduleUpload).where(
+                    ScheduleUpload.project_id == project_id,
+                    ScheduleUpload.is_current_baseline.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for prev in previous_baselines:
+        prev.is_current_baseline = False
+        if prev.superseded_at is None:
+            prev.superseded_at = now
+    if previous_baselines:
+        # Flush old baseline deactivation before setting is_current_baseline=True on the new version
+        await db.flush()
 
     existing_activities = list(
         (
@@ -779,19 +820,166 @@ async def approve_schedule_upload(
     approved_payload = ScheduleExtractedPayload(
         activities=approval_data.activities,
         milestones=approval_data.milestones,
-        extraction_notes=["Approved by project manager as planned baseline."],
+        extraction_notes=[
+            f"Approved by project manager as immutable baseline v{upload.version_number}."
+        ],
         warnings=[],
     ).model_dump(mode="json")
 
     upload.status = "approved"
+    upload.is_current_baseline = True
     upload.approved_by_id = user.id
-    upload.approved_at = datetime.now(timezone.utc)
+    upload.approved_at = now
     upload.approved_payload = approved_payload
 
     await db.commit()
     await db.refresh(upload)
     await sync_project_rag_safely(project_id)
     return upload
+
+
+async def get_schedule_version(
+    db: AsyncSession,
+    project_id: int,
+    upload_id: int,
+    user: User,
+) -> ScheduleUpload:
+    """Retrieve a specific schedule version for an owned project."""
+    await _verify_project_owner(db, project_id, user)
+    return await _get_schedule_upload_or_404(db, project_id, upload_id)
+
+
+def _payload_activities_map(upload: ScheduleUpload) -> dict[str, tuple[str, date, date, int]]:
+    payload = upload.approved_payload or upload.extracted_payload or {}
+    out: dict[str, tuple[str, date, date, int]] = {}
+    for raw in payload.get("activities") or []:
+        name = str(raw.get("name") or "").strip()
+        start = _parse_flexible_date(raw.get("planned_start_date"))
+        end = _parse_flexible_date(raw.get("planned_end_date"))
+        if not name or start is None or end is None:
+            continue
+        dur = (end - start).days + 1
+        out[name.lower()] = (name, start, end, dur)
+    return out
+
+
+def _payload_milestones_map(upload: ScheduleUpload) -> dict[str, tuple[str, date]]:
+    payload = upload.approved_payload or upload.extracted_payload or {}
+    out: dict[str, tuple[str, date]] = {}
+    for raw in payload.get("milestones") or []:
+        name = str(raw.get("name") or "").strip()
+        target_dt = _parse_flexible_date(raw.get("planned_date"))
+        if not name or target_dt is None:
+            continue
+        out[name.lower()] = (name, target_dt)
+    return out
+
+
+async def compare_schedule_versions(
+    db: AsyncSession,
+    project_id: int,
+    base_version_id: int,
+    target_version_id: int,
+    user: User,
+) -> ScheduleVersionComparisonResponse:
+    """Compare two schedule versions for the same project (activities & milestones diff)."""
+    await _verify_project_owner(db, project_id, user)
+    base_ver = await _get_schedule_upload_or_404(db, project_id, base_version_id)
+    target_ver = await _get_schedule_upload_or_404(db, project_id, target_version_id)
+
+    base_acts = _payload_activities_map(base_ver)
+    target_acts = _payload_activities_map(target_ver)
+    all_act_keys = list(dict.fromkeys([*base_acts.keys(), *target_acts.keys()]))
+
+    added = 0
+    removed = 0
+    modified = 0
+    unchanged = 0
+    act_diffs: list[ScheduleActivityDiffItem] = []
+
+    for key in all_act_keys:
+        b = base_acts.get(key)
+        t = target_acts.get(key)
+        if b is None and t is not None:
+            added += 1
+            act_diffs.append(
+                ScheduleActivityDiffItem(
+                    name=t[0],
+                    change_type="added",
+                    target_start_date=t[1],
+                    target_end_date=t[2],
+                    target_duration_days=t[3],
+                )
+            )
+        elif b is not None and t is None:
+            removed += 1
+            act_diffs.append(
+                ScheduleActivityDiffItem(
+                    name=b[0],
+                    change_type="removed",
+                    baseline_start_date=b[1],
+                    baseline_end_date=b[2],
+                    baseline_duration_days=b[3],
+                )
+            )
+        elif b is not None and t is not None:
+            dates_changed = b[1] != t[1] or b[2] != t[2]
+            if dates_changed:
+                modified += 1
+                change_type = "modified"
+            else:
+                unchanged += 1
+                change_type = "unchanged"
+            act_diffs.append(
+                ScheduleActivityDiffItem(
+                    name=t[0],
+                    change_type=change_type,
+                    baseline_start_date=b[1],
+                    baseline_end_date=b[2],
+                    baseline_duration_days=b[3],
+                    target_start_date=t[1],
+                    target_end_date=t[2],
+                    target_duration_days=t[3],
+                    duration_delta_days=t[3] - b[3],
+                )
+            )
+
+    base_ms = _payload_milestones_map(base_ver)
+    target_ms = _payload_milestones_map(target_ver)
+    all_ms_keys = list(dict.fromkeys([*base_ms.keys(), *target_ms.keys()]))
+    ms_diffs: list[ScheduleMilestoneDiffItem] = []
+    for key in all_ms_keys:
+        bm = base_ms.get(key)
+        tm = target_ms.get(key)
+        if bm is None and tm is not None:
+            ms_diffs.append(
+                ScheduleMilestoneDiffItem(name=tm[0], change_type="added", target_date=tm[1])
+            )
+        elif bm is not None and tm is None:
+            ms_diffs.append(
+                ScheduleMilestoneDiffItem(name=bm[0], change_type="removed", baseline_date=bm[1])
+            )
+        elif bm is not None and tm is not None:
+            ms_diffs.append(
+                ScheduleMilestoneDiffItem(
+                    name=tm[0],
+                    change_type="modified" if bm[1] != tm[1] else "unchanged",
+                    baseline_date=bm[1],
+                    target_date=tm[1],
+                )
+            )
+
+    return ScheduleVersionComparisonResponse(
+        project_id=project_id,
+        base_version=ScheduleUploadResponse.model_validate(base_ver),
+        target_version=ScheduleUploadResponse.model_validate(target_ver),
+        added_activities=added,
+        removed_activities=removed,
+        modified_activities=modified,
+        unchanged_activities=unchanged,
+        activity_diffs=act_diffs,
+        milestone_diffs=ms_diffs,
+    )
 
 
 async def reject_schedule_upload(
