@@ -416,11 +416,16 @@ async def get_project_schedule_comparison(
     for act in activities:
         manual_rec = latest_manual_by_act.get(act.id)
         ai_rec = latest_ai_by_act.get(act.id)
-        authoritative_rec = manual_rec or ai_rec
+        approved_ai_rec = (
+            ai_rec
+            if ai_rec is not None and ai_rec.approval_status in ("approved", "corrected")
+            else None
+        )
+        authoritative_rec = manual_rec or approved_ai_rec
         progress_source = (
             "manual_confirmation"
             if manual_rec is not None
-            else ("ai_estimate" if ai_rec is not None else "activity_progress")
+            else ("ai_estimate" if approved_ai_rec is not None else "activity_progress")
         )
 
         eval_res = evaluate_activity_delay(act, authoritative_rec, effective_date)
@@ -457,6 +462,7 @@ async def get_project_schedule_comparison(
                 ai_estimated_progress=(
                     float(ai_rec.progress_percentage) if ai_rec is not None else None
                 ),
+                ai_approval_status=(ai_rec.approval_status if ai_rec is not None else None),
                 ai_confidence=(
                     float(ai_rec.confidence_score)
                     if ai_rec is not None and ai_rec.confidence_score is not None

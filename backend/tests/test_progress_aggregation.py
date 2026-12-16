@@ -598,6 +598,25 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                     ).scalar_one()
                     assert a_pr_count == 1
 
+                    # Before manager approval, unapproved AI estimate MUST NOT update Activity.progress or delay calculations
+                    delay_a_pending = await assess_activity_delay(
+                        session, p_id, act_ai_id, pm_user, evaluation_date=date(2026, 3, 11)
+                    )
+                    assert delay_a_pending.actual_progress == pytest.approx(0.0)
+                    assert delay_a_pending.status.value == "delayed"
+
+                    # Once manager approves the AI estimate, it becomes authoritative for delay calculation
+                    from app.schemas.progress import ProgressApprovalStatus, ProgressReviewRequest
+                    from app.services.progress_service import review_ai_progress_estimate
+
+                    await review_ai_progress_estimate(
+                        session,
+                        p_id,
+                        act_ai_id,
+                        rec_a.id,
+                        pm_user,
+                        ProgressReviewRequest(decision=ProgressApprovalStatus.APPROVED),
+                    )
                     delay_a = await assess_activity_delay(
                         session, p_id, act_ai_id, pm_user, evaluation_date=date(2026, 3, 11)
                     )
@@ -663,7 +682,7 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                     assert delay_b.progress_gap == pytest.approx(30.0)
                     assert delay_b.status.value == "delayed"
 
-                    # RAG indexed Activity A's ai_estimate when embedding was online
+                    # RAG indexed Activity A's ai_estimate and approved manual_confirmation when embedding was online
                     rag_pr_a = (
                         await session.execute(
                             select(func.count())
@@ -675,7 +694,7 @@ def test_progress_authority_delay_precedence_and_persistence(tmp_path: Path, mon
                             )
                         )
                     ).scalar_one()
-                    assert rag_pr_a == 1
+                    assert rag_pr_a == 2
 
                 # Insufficient-coverage observation on Activity A creates ZERO ProgressRecords
                 current_vision[0] = MockVisionProvider(canned_data=insufficient_payload)

@@ -7,14 +7,18 @@ from app.models.user import User
 from app.schemas.progress import (
     ManualProgressConfirmRequest,
     ProgressRecordResponse,
+    ProgressReviewRequest,
+    ProgressReviewResponse,
     ProgressSource,
 )
 from app.services.evidence_service import EvidenceNotFoundError
 from app.services.progress_service import (
+    InvalidProgressReviewError,
     ProgressRecordNotFoundError,
     confirm_activity_progress,
     get_latest_activity_progress,
     list_activity_progress_history,
+    review_ai_progress_estimate,
 )
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
 from app.services.schedule_service import ActivityNotFoundError
@@ -69,6 +73,39 @@ async def confirm_progress(
     return ProgressRecordResponse.model_validate(record)
 
 
+@router.post("/{record_id}/review", response_model=ProgressReviewResponse)
+async def review_progress_estimate(
+    project_id: int,
+    activity_id: int,
+    record_id: int,
+    review_data: ProgressReviewRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProgressReviewResponse:
+    """Approve, correct, or reject an AI-estimated progress record (owning manager only)."""
+    try:
+        ai_record, approved_record = await review_ai_progress_estimate(
+            db, project_id, activity_id, record_id, current_user, review_data
+        )
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        ActivityNotFoundError,
+        ProgressRecordNotFoundError,
+        InvalidProgressReviewError,
+    ) as exc:
+        raise _handle_progress_error(exc) from exc
+
+    return ProgressReviewResponse(
+        ai_record=ProgressRecordResponse.model_validate(ai_record),
+        approved_record=(
+            ProgressRecordResponse.model_validate(approved_record)
+            if approved_record is not None
+            else None
+        ),
+    )
+
+
 @router.get("", response_model=list[ProgressRecordResponse])
 async def list_progress_history(
     project_id: int,
@@ -109,3 +146,36 @@ async def get_latest_progress(
         raise _handle_progress_error(exc) from exc
 
     return ProgressRecordResponse.model_validate(record)
+
+
+@router.post("/{record_id}/review", response_model=ProgressReviewResponse)
+async def review_progress_estimate(
+    project_id: int,
+    activity_id: int,
+    record_id: int,
+    review_data: ProgressReviewRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProgressReviewResponse:
+    """Approve, correct, or reject an AI-estimated progress record (owning manager only)."""
+    try:
+        ai_record, approved_record = await review_ai_progress_estimate(
+            db, project_id, activity_id, record_id, current_user, review_data
+        )
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        ActivityNotFoundError,
+        ProgressRecordNotFoundError,
+        InvalidProgressReviewError,
+    ) as exc:
+        raise _handle_progress_error(exc) from exc
+
+    return ProgressReviewResponse(
+        ai_record=ProgressRecordResponse.model_validate(ai_record),
+        approved_record=(
+            ProgressRecordResponse.model_validate(approved_record)
+            if approved_record is not None
+            else None
+        ),
+    )
