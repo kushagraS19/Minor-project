@@ -331,6 +331,12 @@ export async function updateProjectActivity(projectId, activityId, payload) {
   });
 }
 
+export async function deleteProjectActivity(projectId, activityId) {
+  return apiRequest(`/api/projects/${projectId}/activities/${activityId}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function fetchProjectMilestones(projectId) {
   return apiRequest(`/api/projects/${projectId}/milestones`);
 }
@@ -346,6 +352,54 @@ export async function updateProjectMilestone(projectId, milestoneId, payload) {
   return apiRequest(`/api/projects/${projectId}/milestones/${milestoneId}`, {
     method: 'PATCH',
     body: payload,
+  });
+}
+
+export async function deleteProjectMilestone(projectId, milestoneId) {
+  return apiRequest(`/api/projects/${projectId}/milestones/${milestoneId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchProjectScheduleComparison(projectId, evaluationDate = null) {
+  const params = new URLSearchParams();
+  if (evaluationDate) params.set('evaluation_date', evaluationDate);
+  const query = params.toString();
+  return apiRequest(
+    `/api/projects/${projectId}/schedule/comparison${query ? `?${query}` : ''}`
+  );
+}
+
+export async function uploadProjectScheduleFile(projectId, file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiRequest(`/api/projects/${projectId}/schedule/upload`, {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function fetchProjectScheduleUploads(projectId) {
+  return apiRequest(`/api/projects/${projectId}/schedule/uploads`);
+}
+
+export async function updateScheduleUploadDraft(projectId, uploadId, payload) {
+  return apiRequest(`/api/projects/${projectId}/schedule/uploads/${uploadId}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export async function approveScheduleUpload(projectId, uploadId, payload) {
+  return apiRequest(`/api/projects/${projectId}/schedule/uploads/${uploadId}/approve`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function rejectScheduleUpload(projectId, uploadId) {
+  return apiRequest(`/api/projects/${projectId}/schedule/uploads/${uploadId}/reject`, {
+    method: 'POST',
   });
 }
 

@@ -152,3 +152,9 @@ class Project(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    schedule_uploads = relationship(
+        "ScheduleUpload",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

@@ -7,6 +7,7 @@ import { ProgressWorkspace } from '../components/progress/ProgressWorkspace';
 import { ProjectDetailWorkspace } from '../components/projects/ProjectDetailWorkspace';
 import { ProjectsWorkspace } from '../components/projects/ProjectsWorkspace';
 import { ReportsWorkspace } from '../components/reports/ReportsWorkspace';
+import { ScheduleManagementWorkspace } from '../components/schedule/ScheduleManagementWorkspace';
 
 export function OverviewPage() {
   return <ProjectManagerDashboard />;
@@ -42,4 +43,8 @@ export function ReportsPage() {
 
 export function AssistantPage() {
   return <AssistantWorkspace />;
+}
+
+export function SchedulePage() {
+  return <ScheduleManagementWorkspace />;
 }

@@ -221,6 +221,16 @@ export function NavAssistantIcon({ size = 16 }) {
   );
 }
 
+export function NavScheduleIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.2" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M2.2 6.5H13.8M5.2 1.8V4M10.8 1.8V4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+      <path d="M4.8 9.2H8.5M4.8 11.4H11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function EyeIcon({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">

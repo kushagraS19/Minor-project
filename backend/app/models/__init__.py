@@ -13,6 +13,7 @@ from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.project_chat import ProjectChatConversation, ProjectChatMessage
 from app.models.rag_document import RagDocument
+from app.models.schedule_upload import ScheduleUpload
 from app.models.user import User
 
 __all__ = [
@@ -32,5 +33,6 @@ __all__ = [
     "DelayExplanation",
     "Evidence",
     "EvidenceReviewEvent",
+    "ScheduleUpload",
     "RagDocument",
 ]

@@ -14,6 +14,22 @@ import { Panel, PanelBody, PanelHeader } from '../ui/Panel';
 import { EvidenceGallerySection } from './EvidenceGallerySection';
 import './EvidenceWorkspace.css';
 
+const GPS_MAX_AGE_MS = 60 * 1000;
+
+function isGpsFresh(gps) {
+  if (!gps || gps.status !== 'captured' || !gps.capturedAt) return false;
+  if (
+    !Number.isFinite(gps.latitude) ||
+    !Number.isFinite(gps.longitude) ||
+    !Number.isFinite(gps.accuracyMeters) ||
+    gps.accuracyMeters < 0
+  ) {
+    return false;
+  }
+  const ts = new Date(gps.capturedAt).getTime();
+  return Number.isFinite(ts) && Date.now() - ts <= GPS_MAX_AGE_MS;
+}
+
 function formatTimestamp(isoString) {
   if (!isoString) return 'N/A';
   const date = new Date(isoString);
@@ -193,13 +209,43 @@ export function EvidenceWorkspace() {
 
       navigator.geolocation.getCurrentPosition(
         (position) => {
+          const lat = position?.coords?.latitude;
+          const lon = position?.coords?.longitude;
+          const rawAcc = position?.coords?.accuracy;
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lon) ||
+            lat < -90 ||
+            lat > 90 ||
+            lon < -180 ||
+            lon > 180 ||
+            rawAcc === null ||
+            rawAcc === undefined ||
+            !Number.isFinite(rawAcc) ||
+            rawAcc < 0
+          ) {
+            const invalid = {
+              status: 'gps_unavailable',
+              latitude: null,
+              longitude: null,
+              accuracyMeters: null,
+              capturedAt: new Date().toISOString(),
+              message:
+                'Browser did not return valid coordinates and GPS accuracy. Retry outdoors or enable precise location.',
+            };
+            setGpsState(invalid);
+            resolve(invalid);
+            return;
+          }
+
           const captured = {
             status: 'captured',
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracyMeters: Number(position.coords.accuracy?.toFixed(2) ?? 0),
+            latitude: lat,
+            longitude: lon,
+            accuracyMeters: Number(rawAcc.toFixed(2)),
             capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
-            message: 'Device GPS coordinates and reported accuracy captured.',
+            message:
+              'Fresh device GPS coordinates captured (subject to server geofence check).',
           };
           setGpsState(captured);
           resolve(captured);
@@ -257,7 +303,7 @@ export function EvidenceWorkspace() {
       setPreviewUrl('');
     }
 
-    if (gpsState.status === 'idle') {
+    if (!isGpsFresh(gpsState)) {
       requestDeviceGps();
     }
   }
@@ -292,19 +338,25 @@ export function EvidenceWorkspace() {
     }
 
     let currentGps = gpsState;
-    if (currentGps.status !== 'captured') {
+    if (!isGpsFresh(currentGps)) {
       currentGps = await requestDeviceGps();
     }
 
-    if (currentGps.status === 'permission_denied' || currentGps.status === 'gps_unavailable') {
+    if (
+      currentGps.status === 'permission_denied' ||
+      currentGps.status === 'gps_unavailable' ||
+      !isGpsFresh(currentGps)
+    ) {
       setSubmissionOutcome({
         status: 'unverified',
         errorCode: currentGps.status,
         title:
           currentGps.status === 'permission_denied'
             ? 'Unverified: Location Permission Denied'
-            : 'Unverified: GPS Unavailable',
-        message: currentGps.message,
+            : 'Unverified: GPS Unavailable or Stale',
+        message:
+          currentGps.message ||
+          'Fresh, valid device GPS coordinates are required before upload.',
         verifiedAt: currentGps.capturedAt,
         projectName: selectedProject?.name,
         activityName: activityNameMap[Number(selectedActivityId)],
@@ -318,6 +370,7 @@ export function EvidenceWorkspace() {
     formData.append('latitude', String(currentGps.latitude));
     formData.append('longitude', String(currentGps.longitude));
     formData.append('gps_accuracy_meters', String(currentGps.accuracyMeters));
+    formData.append('gps_captured_at', currentGps.capturedAt);
     formData.append('file', selectedFile);
 
     setSubmitting(true);
@@ -325,8 +378,8 @@ export function EvidenceWorkspace() {
       const saved = await uploadGeofencedEvidence(selectedProjectId, formData);
       setSubmissionOutcome({
         status: saved.location_verification_status,
-        title: 'Verified & Uploaded',
-        message: `Evidence accepted within the ${selectedProject?.geofence_radius_meters ?? 100}m site geofence.`,
+        title: 'Geofence Check Passed & Uploaded',
+        message: `Client-reported coordinates matched within the ${selectedProject?.geofence_radius_meters ?? 100}m geofence (not standalone proof of physical presence).`,
         latitude: saved.latitude,
         longitude: saved.longitude,
         gpsAccuracyMeters: saved.gps_accuracy_meters,
@@ -338,6 +391,14 @@ export function EvidenceWorkspace() {
         filename: saved.original_filename,
       });
       setSelectedFile(null);
+      setGpsState({
+        status: 'idle',
+        latitude: null,
+        longitude: null,
+        accuracyMeters: null,
+        capturedAt: null,
+        message: '',
+      });
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
         setPreviewUrl('');

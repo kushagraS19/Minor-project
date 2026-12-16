@@ -402,3 +402,154 @@ def test_manager_configures_site_location_and_engineer_cannot(tmp_path, monkeypa
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_geofence_regression_ten_km_missing_stale_poor_accuracy_and_invalid(
+    tmp_path, monkeypatch
+):
+    """Cover 10 km away, within-geofence, missing/stale, poor accuracy, invalid coords, and radius shrink."""
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    suffix = _unique_suffix()
+    pm = f"pm_reg_{suffix}"
+    eng = f"eng_reg_{suffix}"
+
+    async def run():
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                _, pm_token = await _register_and_login(client, pm, "project_manager")
+                eng_id, eng_token = await _register_and_login(client, eng, "site_engineer")
+                project_id, activity_id, _ = await _setup_project_with_location(
+                    client,
+                    pm_token,
+                    eng_id,
+                    site_lat=22.686795,
+                    site_lon=75.882273,
+                    radius_meters=500.0,
+                )
+
+                now_iso = datetime.now(timezone.utc).isoformat()
+                stale_iso = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+
+                # 1. Within-geofence coordinates (~15m away, ±35m accuracy) -> verified
+                ok_resp = await client.post(
+                    f"/api/projects/{project_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(activity_id),
+                        "captured_at": now_iso,
+                        "latitude": "22.686900",
+                        "longitude": "75.882300",
+                        "gps_accuracy_meters": "35.0",
+                        "gps_captured_at": now_iso,
+                    },
+                    files={"file": ("inside.jpg", b"inside-bytes", "image/jpeg")},
+                )
+                assert ok_resp.status_code == 201, ok_resp.text
+                ok_id = ok_resp.json()["id"]
+                assert ok_resp.json()["location_verification_status"] == "verified"
+
+                # 2. Coordinates ~10 km away with ±35m accuracy -> strictly rejected (403)
+                far_resp = await client.post(
+                    f"/api/projects/{project_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(activity_id),
+                        "captured_at": now_iso,
+                        "latitude": "22.776700",
+                        "longitude": "75.882273",
+                        "gps_accuracy_meters": "35.0",
+                        "gps_captured_at": now_iso,
+                    },
+                    files={"file": ("far.jpg", b"far-bytes", "image/jpeg")},
+                )
+                assert far_resp.status_code == 403
+                assert far_resp.json()["detail"]["verification_status"] == "rejected"
+                assert far_resp.json()["detail"]["distance_meters"] > 9000
+
+                # 3. Missing coordinates & stale GPS fix -> unverified (422)
+                missing_resp = await client.post(
+                    f"/api/projects/{project_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(activity_id),
+                        "captured_at": now_iso,
+                    },
+                    files={"file": ("missing.jpg", b"missing-bytes", "image/jpeg")},
+                )
+                assert missing_resp.status_code == 422
+                assert missing_resp.json()["detail"]["error_code"] == "gps_unavailable"
+
+                stale_resp = await client.post(
+                    f"/api/projects/{project_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(activity_id),
+                        "captured_at": now_iso,
+                        "latitude": "22.686900",
+                        "longitude": "75.882300",
+                        "gps_accuracy_meters": "15.0",
+                        "gps_captured_at": stale_iso,
+                    },
+                    files={"file": ("stale.jpg", b"stale-bytes", "image/jpeg")},
+                )
+                assert stale_resp.status_code == 422
+                assert stale_resp.json()["detail"]["error_code"] == "gps_stale"
+
+                # 4. Poor GPS accuracy -> unverified (422)
+                poor_resp = await client.post(
+                    f"/api/projects/{project_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(activity_id),
+                        "captured_at": now_iso,
+                        "latitude": "22.686795",
+                        "longitude": "75.882273",
+                        "gps_accuracy_meters": "550.0",
+                        "gps_captured_at": now_iso,
+                    },
+                    files={"file": ("poor.jpg", b"poor-bytes", "image/jpeg")},
+                )
+                assert poor_resp.status_code == 422
+                assert poor_resp.json()["detail"]["error_code"] == "gps_accuracy_insufficient"
+
+                # 5. Invalid coordinates -> unverified (422)
+                invalid_resp = await client.post(
+                    f"/api/projects/{project_id}/evidence",
+                    headers={"Authorization": f"Bearer {eng_token}"},
+                    data={
+                        "activity_id": str(activity_id),
+                        "captured_at": now_iso,
+                        "latitude": "123.45",
+                        "longitude": "75.882273",
+                        "gps_accuracy_meters": "15.0",
+                    },
+                    files={"file": ("invalid.jpg", b"invalid-bytes", "image/jpeg")},
+                )
+                assert invalid_resp.status_code == 422
+                assert invalid_resp.json()["detail"]["error_code"] == "invalid_coordinates"
+
+                # Moving site pin far away re-evaluates previously verified evidence as rejected
+                move_resp = await client.patch(
+                    f"/api/projects/{project_id}/location",
+                    headers={"Authorization": f"Bearer {pm_token}"},
+                    json={
+                        "site_latitude": 22.776700,
+                        "site_longitude": 75.882273,
+                        "geofence_radius_meters": 200.0,
+                    },
+                )
+                assert move_resp.status_code == 200
+                async with AsyncSessionLocal() as session:
+                    ev_row = (
+                        await session.execute(select(Evidence).where(Evidence.id == ok_id))
+                    ).scalar_one()
+                    assert ev_row.location_verification_status == "rejected"
+                    assert ev_row.distance_meters > 9000
+        finally:
+            await _cleanup_users(pm, eng)
+            await engine.dispose()
+
+    asyncio.run(run())

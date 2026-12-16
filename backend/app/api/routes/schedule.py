@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import date
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
@@ -11,7 +13,13 @@ from app.schemas.schedule import (
     MilestoneCreateRequest,
     MilestoneResponse,
     MilestoneUpdateRequest,
+    ProjectScheduleComparisonResponse,
+    ScheduleUploadApproveRequest,
+    ScheduleUploadDraftUpdateRequest,
+    ScheduleUploadResponse,
 )
+from app.services import ai_factory
+from app.services.ai_providers import BaseLLMProvider
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
 from app.services.schedule_service import (
     ActivityNotFoundError,
@@ -23,22 +31,51 @@ from app.services.schedule_service import (
     delete_milestone,
     get_activity,
     get_milestone,
+    get_project_schedule_comparison,
     list_activities,
     list_milestones,
     update_activity,
     update_milestone,
 )
+from app.services.schedule_upload_service import (
+    InvalidScheduleFileError,
+    ScheduleExtractionUnavailableError,
+    ScheduleUploadNotFoundError,
+    ScheduleUploadStateError,
+    approve_schedule_upload,
+    list_schedule_uploads,
+    reject_schedule_upload,
+    update_schedule_upload_draft,
+    upload_and_extract_schedule,
+)
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["Schedule"])
 
 
+def get_schedule_llm_provider() -> BaseLLMProvider:
+    """Dependency providing the configured LLM provider for schedule extraction."""
+    return ai_factory.get_llm_provider()
+
+
 def _handle_schedule_error(exc: Exception) -> HTTPException:
-    if isinstance(exc, (ProjectNotFoundError, ActivityNotFoundError, MilestoneNotFoundError)):
+    if isinstance(
+        exc,
+        (
+            ProjectNotFoundError,
+            ActivityNotFoundError,
+            MilestoneNotFoundError,
+            ScheduleUploadNotFoundError,
+        ),
+    ):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, ProjectPermissionError):
         return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, ScheduleExtractionUnavailableError):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if isinstance(exc, ScheduleValidationError):
         return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+    if isinstance(exc, (InvalidScheduleFileError, ScheduleUploadStateError)):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
@@ -207,3 +244,130 @@ async def delete_project_milestone(
     except (ProjectNotFoundError, ProjectPermissionError, MilestoneNotFoundError) as exc:
         raise _handle_schedule_error(exc) from exc
     return {"detail": "Milestone deleted."}
+
+
+@router.get("/schedule/comparison", response_model=ProjectScheduleComparisonResponse)
+async def get_schedule_planned_vs_actual_comparison(
+    project_id: int,
+    evaluation_date: date | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProjectScheduleComparisonResponse:
+    """Return planned vs actual activity progress and project delay summary (owning manager only)."""
+    try:
+        return await get_project_schedule_comparison(
+            db, project_id, current_user, evaluation_date=evaluation_date
+        )
+    except (ProjectNotFoundError, ProjectPermissionError) as exc:
+        raise _handle_schedule_error(exc) from exc
+
+
+@router.post(
+    "/schedule/upload",
+    response_model=ScheduleUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_project_schedule_file(
+    project_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    llm_provider: BaseLLMProvider = Depends(get_schedule_llm_provider),
+) -> ScheduleUploadResponse:
+    """Upload a PDF/XLSX/CSV schedule and extract an editable preview (unapproved until confirmed)."""
+    try:
+        upload = await upload_and_extract_schedule(
+            db=db,
+            project_id=project_id,
+            user=current_user,
+            file=file,
+            llm_provider=llm_provider,
+        )
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        InvalidScheduleFileError,
+        ScheduleExtractionUnavailableError,
+    ) as exc:
+        raise _handle_schedule_error(exc) from exc
+    return ScheduleUploadResponse.model_validate(upload)
+
+
+@router.get("/schedule/uploads", response_model=list[ScheduleUploadResponse])
+async def list_project_schedule_uploads(
+    project_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[ScheduleUploadResponse]:
+    """List uploaded schedules and approval statuses for an owned project."""
+    try:
+        uploads = await list_schedule_uploads(db, project_id, current_user)
+    except (ProjectNotFoundError, ProjectPermissionError) as exc:
+        raise _handle_schedule_error(exc) from exc
+    return [ScheduleUploadResponse.model_validate(item) for item in uploads]
+
+
+@router.patch("/schedule/uploads/{upload_id}", response_model=ScheduleUploadResponse)
+async def edit_project_schedule_draft(
+    project_id: int,
+    upload_id: int,
+    payload: ScheduleUploadDraftUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduleUploadResponse:
+    """Save manager edits to an unapproved schedule extraction preview."""
+    try:
+        upload = await update_schedule_upload_draft(
+            db, project_id, upload_id, current_user, payload
+        )
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        ScheduleUploadNotFoundError,
+        ScheduleUploadStateError,
+    ) as exc:
+        raise _handle_schedule_error(exc) from exc
+    return ScheduleUploadResponse.model_validate(upload)
+
+
+@router.post("/schedule/uploads/{upload_id}/approve", response_model=ScheduleUploadResponse)
+async def approve_project_schedule_upload(
+    project_id: int,
+    upload_id: int,
+    payload: ScheduleUploadApproveRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduleUploadResponse:
+    """Confirm manager-reviewed schedule and save activities & milestones as planned baseline."""
+    try:
+        upload = await approve_schedule_upload(
+            db, project_id, upload_id, current_user, payload
+        )
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        ScheduleUploadNotFoundError,
+        ScheduleUploadStateError,
+    ) as exc:
+        raise _handle_schedule_error(exc) from exc
+    return ScheduleUploadResponse.model_validate(upload)
+
+
+@router.post("/schedule/uploads/{upload_id}/reject", response_model=ScheduleUploadResponse)
+async def reject_project_schedule_upload(
+    project_id: int,
+    upload_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduleUploadResponse:
+    """Discard an unapproved schedule extraction without affecting the project baseline."""
+    try:
+        upload = await reject_schedule_upload(db, project_id, upload_id, current_user)
+    except (
+        ProjectNotFoundError,
+        ProjectPermissionError,
+        ScheduleUploadNotFoundError,
+        ScheduleUploadStateError,
+    ) as exc:
+        raise _handle_schedule_error(exc) from exc
+    return ScheduleUploadResponse.model_validate(upload)

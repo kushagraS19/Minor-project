@@ -172,8 +172,18 @@ async def update_project(
             "Both site_latitude and site_longitude must be set together or cleared together."
         )
 
+    geofence_changed = any(
+        field in updates and updates[field] != getattr(project, field)
+        for field in ("site_latitude", "site_longitude", "geofence_radius_meters")
+    )
+
     for field_name, value in updates.items():
         setattr(project, field_name, value)
+
+    if geofence_changed:
+        from app.services.evidence_service import reverify_project_evidence_locations
+
+        await reverify_project_evidence_locations(db, project)
 
     await db.commit()
     await db.refresh(project)
@@ -304,6 +314,10 @@ async def update_project_location(
     project.site_longitude = location_data.site_longitude
     if location_data.geofence_radius_meters is not None:
         project.geofence_radius_meters = location_data.geofence_radius_meters
+
+    from app.services.evidence_service import reverify_project_evidence_locations
+
+    await reverify_project_evidence_locations(db, project)
 
     await db.commit()
     await db.refresh(project)
