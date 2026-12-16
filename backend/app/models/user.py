@@ -11,6 +11,7 @@ class UserRole(str, Enum):
 
     PROJECT_MANAGER = "project_manager"
     SITE_ENGINEER = "site_engineer"
+    SUPER_ADMIN = "super_admin"
 
 
 class User(Base):
@@ -19,7 +20,7 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint(
-            "role IN ('project_manager', 'site_engineer')",
+            "role IN ('project_manager', 'site_engineer', 'super_admin')",
             name="ck_users_role_valid",
         ),
     )

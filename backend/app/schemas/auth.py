@@ -33,6 +33,14 @@ class UserRegisterRequest(BaseModel):
             raise ValueError("Password cannot be blank or whitespace only.")
         return value
 
+    @field_validator("role")
+    @classmethod
+    def reject_super_admin_self_registration(cls, value: UserRole) -> UserRole:
+        """Prevent public self-registration as super_admin."""
+        if value == UserRole.SUPER_ADMIN:
+            raise ValueError("Self-registration with the super_admin role is not permitted.")
+        return value
+
 
 class UserLoginRequest(BaseModel):
     """Request body for logging in with email and password."""

@@ -43,7 +43,13 @@ export function Topbar({ pageTitle, breadcrumbs = [], onOpenMobileNav }) {
         </button>
 
         <Link
-          to={user?.role === 'site_engineer' ? '/app/projects' : '/app'}
+          to={
+            user?.role === 'super_admin'
+              ? '/admin'
+              : user?.role === 'site_engineer'
+                ? '/app/projects'
+                : '/app'
+          }
           className="app-topbar__mobile-brand"
           aria-label="SiteSightAI Workspace"
         >
@@ -117,9 +123,11 @@ export function Topbar({ pageTitle, breadcrumbs = [], onOpenMobileNav }) {
                 <span className="mono">{isAuthenticated ? user.username : 'Account Session'}</span>
                 <Badge tone={isAuthenticated ? 'on_track' : 'blueprint'}>
                   {isAuthenticated
-                    ? user.role === 'site_engineer'
-                      ? 'Site Engineer'
-                      : 'Project Manager'
+                    ? user.role === 'super_admin'
+                      ? 'Super Admin'
+                      : user.role === 'site_engineer'
+                        ? 'Site Engineer'
+                        : 'Project Manager'
                     : 'Signed Out'}
                 </Badge>
               </div>

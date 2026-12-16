@@ -67,12 +67,19 @@ export function LoginPage() {
       const isValidEngineerRoute =
         requestedFrom &&
         (requestedFrom.startsWith('/app/projects') || requestedFrom.startsWith('/app/evidence'));
-      const destination =
+      let destination = fallbackRoute;
+      if (loggedInUser?.role === 'super_admin') {
+        destination =
+          requestedFrom && requestedFrom.startsWith('/admin')
+            ? requestedFrom
+            : '/admin';
+      } else if (
         requestedFrom &&
         requestedFrom.startsWith('/app') &&
         (loggedInUser?.role === 'project_manager' || isValidEngineerRoute)
-          ? requestedFrom
-          : fallbackRoute;
+      ) {
+        destination = requestedFrom;
+      }
       navigate(destination, { replace: true });
     } catch (error) {
       setSubmitError(error.message || 'Sign in failed. Verify your email and password.');
