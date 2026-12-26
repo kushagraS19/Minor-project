@@ -246,7 +246,7 @@ async def assign_engineer_to_project(
     engineer_id: int,
 ) -> ProjectAssignment:
     """Assign a site engineer to an owned project."""
-    await _get_owned_project(db, project_id, manager_id)
+    project = await _get_owned_project(db, project_id, manager_id)
 
     user_result = await db.execute(select(User).where(User.id == engineer_id))
     engineer = user_result.scalar_one_or_none()
@@ -266,6 +266,19 @@ async def assign_engineer_to_project(
 
     assignment = ProjectAssignment(project_id=project_id, engineer_id=engineer_id)
     db.add(assignment)
+
+    from app.services.notification_service import create_notification
+
+    create_notification(
+        db,
+        recipient_id=engineer_id,
+        actor_id=manager_id,
+        project_id=project_id,
+        event_type="project_assigned",
+        title="Assigned to project",
+        message=f"You have been assigned to project '{project.name}'.",
+        link_path=f"/app/projects/{project_id}",
+    )
 
     try:
         await db.commit()

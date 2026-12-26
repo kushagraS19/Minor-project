@@ -21,6 +21,7 @@ from app.schemas.schedule import (
     ProjectScheduleComparisonResponse,
     ScheduleUploadResponse,
 )
+from app.services.notification_service import notify_project_engineers
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
 from app.services.rag_indexing_service import sync_project_rag_safely
 
@@ -102,6 +103,15 @@ async def create_activity(
         status=activity_data.status,
     )
     db.add(activity)
+    await notify_project_engineers(
+        db,
+        project_id=project_id,
+        actor_id=user.id,
+        event_type="schedule_updated",
+        title="New activity added",
+        message=f"Activity '{activity.name}' ({activity.planned_start_date} to {activity.planned_end_date}) was added to the schedule.",
+        link_path=f"/app/projects/{project_id}#schedule",
+    )
     await db.commit()
     await db.refresh(activity)
     await sync_project_rag_safely(project_id)
@@ -181,6 +191,15 @@ async def update_activity(
     for field_name, value in updates.items():
         setattr(activity, field_name, value)
 
+    await notify_project_engineers(
+        db,
+        project_id=project_id,
+        actor_id=user.id,
+        event_type="schedule_updated",
+        title="Activity schedule updated",
+        message=f"Activity '{activity.name}' was updated ({activity.planned_start_date} to {activity.planned_end_date}).",
+        link_path=f"/app/projects/{project_id}#schedule",
+    )
     await db.commit()
     await db.refresh(activity)
     await sync_project_rag_safely(project_id)
@@ -229,6 +248,15 @@ async def create_milestone(
         status=milestone_data.status,
     )
     db.add(milestone)
+    await notify_project_engineers(
+        db,
+        project_id=project_id,
+        actor_id=user.id,
+        event_type="schedule_updated",
+        title="New milestone added",
+        message=f"Milestone '{milestone.name}' (target {milestone.planned_date}) was added to the schedule.",
+        link_path=f"/app/projects/{project_id}#schedule",
+    )
     await db.commit()
     await db.refresh(milestone)
     await sync_project_rag_safely(project_id)
@@ -296,6 +324,15 @@ async def update_milestone(
     for field_name, value in updates.items():
         setattr(milestone, field_name, value)
 
+    await notify_project_engineers(
+        db,
+        project_id=project_id,
+        actor_id=user.id,
+        event_type="schedule_updated",
+        title="Milestone updated",
+        message=f"Milestone '{milestone.name}' (target {milestone.planned_date}) was updated.",
+        link_path=f"/app/projects/{project_id}#schedule",
+    )
     await db.commit()
     await db.refresh(milestone)
     await sync_project_rag_safely(project_id)

@@ -38,6 +38,7 @@ from app.schemas.schedule import (
 from app.services.ai_factory import get_llm_provider
 from app.services.ai_providers import BaseLLMProvider, DisabledLLMProvider
 from app.services.delay_explanation_service import _sanitize_error_message
+from app.services.notification_service import notify_project_engineers
 from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import _verify_project_owner
 
@@ -831,6 +832,20 @@ async def approve_schedule_upload(
     upload.approved_by_id = user.id
     upload.approved_at = now
     upload.approved_payload = approved_payload
+
+    await notify_project_engineers(
+        db,
+        project_id=project_id,
+        actor_id=user.id,
+        event_type="schedule_baseline_approved",
+        title=f"Schedule baseline v{upload.version_number} approved",
+        message=(
+            f"Approved baseline v{upload.version_number} with "
+            f"{len(approval_data.activities)} activities and "
+            f"{len(approval_data.milestones)} milestones."
+        ),
+        link_path=f"/app/projects/{project_id}#schedule",
+    )
 
     await db.commit()
     await db.refresh(upload)

@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthSession } from '../../hooks/useAuthSession';
+import {
+  fetchNotifications,
+  fetchUnreadNotificationCount,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from '../../services/apiClient';
+import {
+  applyNotificationReadState,
+  formatNotificationTime,
+  resolveNotificationLink,
+} from '../../utils/notificationUtils';
 import { Badge } from '../ui/Badge';
 import { BellIcon, BrandMark, MenuIcon, UserIcon } from '../ui/Icons';
 import './Topbar.css';
@@ -9,7 +20,93 @@ export function Topbar({ pageTitle, breadcrumbs = [], onOpenMobileNav }) {
   const navigate = useNavigate();
   const { user, isAuthenticated, signOut } = useAuthSession();
   const [openMenu, setOpenMenu] = useState(null); // 'notifications' | 'profile' | null
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [notificationsError, setNotificationsError] = useState('');
+  const [markingAll, setMarkingAll] = useState(false);
   const actionsRef = useRef(null);
+
+  const loadUnreadCount = useCallback(async () => {
+    if (!isAuthenticated) {
+      setUnreadCount(0);
+      return;
+    }
+    try {
+      const data = await fetchUnreadNotificationCount();
+      setUnreadCount(Number(data?.unread_count) || 0);
+    } catch {
+      // Keep existing badge count on transient poll errors
+    }
+  }, [isAuthenticated]);
+
+  const loadNotifications = useCallback(async () => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+    setLoadingNotifications(true);
+    setNotificationsError('');
+    try {
+      const data = await fetchNotifications({ limit: 20 });
+      setNotifications(Array.isArray(data?.items) ? data.items : []);
+      setUnreadCount(Number(data?.unread_count) || 0);
+    } catch (err) {
+      setNotificationsError(err?.message || 'Unable to load notifications.');
+    } finally {
+      setLoadingNotifications(false);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setUnreadCount(0);
+      setNotificationsError('');
+      return undefined;
+    }
+    loadUnreadCount();
+    const timer = window.setInterval(loadUnreadCount, 60000);
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, user?.id, loadUnreadCount]);
+
+  useEffect(() => {
+    if (openMenu === 'notifications' && isAuthenticated) {
+      loadNotifications();
+    }
+  }, [openMenu, isAuthenticated, loadNotifications]);
+
+  async function handleNotificationClick(item) {
+    if (!item.is_read) {
+      setNotifications((prev) => applyNotificationReadState(prev, item.id));
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+      try {
+        await markNotificationRead(item.id);
+      } catch {
+        loadNotifications();
+      }
+    }
+    setOpenMenu(null);
+    const target = resolveNotificationLink(item.link_path);
+    if (target) {
+      navigate(target);
+    }
+  }
+
+  async function handleMarkAllRead() {
+    if (markingAll || unreadCount === 0) return;
+    setMarkingAll(true);
+    try {
+      await markAllNotificationsRead();
+      setNotifications((prev) => prev.map((item) => ({ ...item, is_read: true })));
+      setUnreadCount(0);
+    } catch (err) {
+      setNotificationsError(err?.message || 'Could not mark notifications as read.');
+    } finally {
+      setMarkingAll(false);
+    }
+  }
 
   useEffect(() => {
     function handleOutsideClick(event) {
@@ -73,29 +170,94 @@ export function Topbar({ pageTitle, breadcrumbs = [], onOpenMobileNav }) {
         <div className="app-topbar__menu-wrap">
           <button
             type="button"
-            className={`app-topbar__icon-btn ${
+            className={`app-topbar__icon-btn app-topbar__bell-btn ${
               openMenu === 'notifications' ? 'app-topbar__icon-btn--active' : ''
             }`}
-            aria-label="Notifications"
+            aria-label={
+              unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'
+            }
             aria-expanded={openMenu === 'notifications'}
             onClick={() =>
               setOpenMenu((prev) => (prev === 'notifications' ? null : 'notifications'))
             }
           >
             <BellIcon size={16} />
+            {isAuthenticated && unreadCount > 0 && (
+              <span className="app-topbar__notif-count mono" aria-hidden="true">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
           </button>
 
           {openMenu === 'notifications' && (
-            <div className="panel app-topbar__dropdown" role="region" aria-label="Notifications">
+            <div
+              className="panel app-topbar__dropdown app-topbar__dropdown--notifications"
+              role="region"
+              aria-label="Notifications"
+            >
               <div className="app-topbar__dropdown-head">
-                <span className="mono">Notifications</span>
-                <Badge tone="neutral">Placeholder</Badge>
+                <span className="mono">
+                  Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
+                </span>
+                {isAuthenticated && unreadCount > 0 ? (
+                  <button
+                    type="button"
+                    className="app-topbar__mark-all-btn"
+                    disabled={markingAll}
+                    onClick={handleMarkAllRead}
+                  >
+                    {markingAll ? 'Updating...' : 'Mark all read'}
+                  </button>
+                ) : (
+                  <Badge tone="neutral">{isAuthenticated ? 'Caught up' : 'Signed Out'}</Badge>
+                )}
               </div>
-              <div className="app-topbar__dropdown-body">
-                <p className="app-topbar__dropdown-empty">
-                  No unread notifications. Backend event alerts will appear here once API
-                  integration is connected.
-                </p>
+              <div className="app-topbar__dropdown-body app-topbar__notif-body">
+                {!isAuthenticated ? (
+                  <p className="app-topbar__dropdown-empty">
+                    Sign in to view project and evidence notifications.
+                  </p>
+                ) : loadingNotifications && notifications.length === 0 ? (
+                  <p className="app-topbar__dropdown-empty">Loading notifications...</p>
+                ) : notificationsError ? (
+                  <div className="app-topbar__notif-error">
+                    <p className="app-topbar__dropdown-empty">{notificationsError}</p>
+                    <button
+                      type="button"
+                      className="app-topbar__dropdown-link"
+                      onClick={loadNotifications}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : notifications.length === 0 ? (
+                  <p className="app-topbar__dropdown-empty">
+                    No notifications yet. Updates for assignments, evidence reviews, schedules, and
+                    progress will appear here.
+                  </p>
+                ) : (
+                  <ul className="app-topbar__notif-list">
+                    {notifications.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          className={`app-topbar__notif-item ${
+                            item.is_read ? '' : 'app-topbar__notif-item--unread'
+                          }`}
+                          onClick={() => handleNotificationClick(item)}
+                        >
+                          <div className="app-topbar__notif-row">
+                            <span className="app-topbar__notif-title">{item.title}</span>
+                            <span className="app-topbar__notif-time mono">
+                              {formatNotificationTime(item.created_at)}
+                            </span>
+                          </div>
+                          <span className="app-topbar__notif-msg">{item.message}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
           )}

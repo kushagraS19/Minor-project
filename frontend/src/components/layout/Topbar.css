@@ -150,6 +150,117 @@
   font-size: 12.5px;
   font-weight: 500;
   color: var(--accent-blueprint);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.app-topbar__bell-btn {
+  position: relative;
+}
+
+.app-topbar__notif-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: var(--status-delayed);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.app-topbar__dropdown--notifications {
+  width: 320px;
+}
+
+.app-topbar__mark-all-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--accent-blueprint);
+  cursor: pointer;
+}
+
+.app-topbar__mark-all-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.app-topbar__notif-body {
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.app-topbar__notif-error {
+  padding: 6px;
+}
+
+.app-topbar__notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-topbar__notif-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-topbar__notif-item:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-surface);
+}
+
+.app-topbar__notif-item--unread {
+  border-left: 3px solid var(--accent-blueprint);
+  background-color: var(--bg-surface);
+}
+
+.app-topbar__notif-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-topbar__notif-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.app-topbar__notif-time {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.app-topbar__notif-msg {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
 }
 
 @media (min-width: 641px) {

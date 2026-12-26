@@ -20,6 +20,7 @@ from app.services.evidence_service import (
     EvidenceNotFoundError,
     get_evidence_by_id,
 )
+from app.services.notification_service import create_notification
 from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import _verify_project_owner
 
@@ -189,6 +190,29 @@ async def review_evidence(
         created_at=now,
     )
     db.add(event)
+    review_titles = {
+        EvidenceReviewStatus.APPROVED: "Evidence approved",
+        EvidenceReviewStatus.FLAGGED: "Evidence flagged for review",
+        EvidenceReviewStatus.REUPLOAD_REQUESTED: "Evidence re-upload requested",
+    }
+    note_suffix = (
+        f" Note: {review_notes.strip()[:200]}"
+        if review_notes and review_notes.strip()
+        else ""
+    )
+    create_notification(
+        db,
+        recipient_id=evidence.uploaded_by_id,
+        actor_id=user.id,
+        project_id=project_id,
+        event_type=f"evidence_{review_status.value}",
+        title=review_titles.get(review_status, "Evidence review updated"),
+        message=(
+            f"Evidence '{evidence.original_filename}' was marked "
+            f"{review_status.value.replace('_', ' ')}.{note_suffix}"
+        ),
+        link_path=f"/app/evidence?projectId={project_id}",
+    )
     await db.commit()
     await db.refresh(evidence)
     await db.refresh(event)
@@ -260,6 +284,19 @@ async def reassign_evidence_activity(
         created_at=now,
     )
     db.add(event)
+    create_notification(
+        db,
+        recipient_id=evidence.uploaded_by_id,
+        actor_id=user.id,
+        project_id=project_id,
+        event_type="evidence_reassigned",
+        title="Evidence activity reassigned",
+        message=(
+            f"Evidence '{evidence.original_filename}' was reassigned "
+            f"to activity '{target_activity.name}'."
+        ),
+        link_path=f"/app/evidence?projectId={project_id}",
+    )
     await db.commit()
     await db.refresh(evidence)
     await db.refresh(event)

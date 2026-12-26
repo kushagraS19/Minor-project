@@ -22,6 +22,7 @@ from app.services.analysis_service import (
     PlaceholderAnalysisProvider,
 )
 from app.services.evidence_service import EvidenceNotFoundError
+from app.services.notification_service import notify_project_engineers
 from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import (
     ActivityNotFoundError,
@@ -133,6 +134,16 @@ async def confirm_activity_progress(
     )
     db.add(record)
     activity.progress = confirm_data.progress_percentage
+
+    await notify_project_engineers(
+        db,
+        project_id=project_id,
+        actor_id=user.id,
+        event_type="progress_updated",
+        title="Activity progress confirmed",
+        message=f"'{activity.name}' progress confirmed at {confirm_data.progress_percentage:.0f}%.",
+        link_path=f"/app/projects/{project_id}#schedule",
+    )
 
     await db.commit()
     await db.refresh(record)
@@ -313,6 +324,22 @@ async def review_ai_progress_estimate(
         )
         db.add(approved_record)
         activity.progress = final_pct
+
+    review_label = record.approval_status
+    pct_text = (
+        f" at {approved_record.progress_percentage:.0f}%"
+        if approved_record is not None
+        else ""
+    )
+    await notify_project_engineers(
+        db,
+        project_id=project_id,
+        actor_id=user.id,
+        event_type=f"progress_{review_label}",
+        title=f"AI progress estimate {review_label.replace('_', ' ')}",
+        message=f"AI progress estimate for '{activity.name}' was {review_label.replace('_', ' ')}{pct_text}.",
+        link_path=f"/app/projects/{project_id}#schedule",
+    )
 
     await db.commit()
     await db.refresh(record)

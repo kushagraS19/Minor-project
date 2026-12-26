@@ -16,6 +16,7 @@ from app.models.project import Project
 from app.models.project_assignment import ProjectAssignment
 from app.models.user import User, UserRole
 from app.services.project_service import ProjectNotFoundError, ProjectPermissionError
+from app.services.notification_service import create_notification
 from app.services.rag_indexing_service import sync_project_rag_safely
 from app.services.schedule_service import _get_project_or_404, _verify_project_read_access
 
@@ -507,6 +508,16 @@ async def upload_evidence(
         verified_at=verification.verified_at,
     )
     db.add(evidence)
+    create_notification(
+        db,
+        recipient_id=project.created_by_id,
+        actor_id=user.id,
+        project_id=project_id,
+        event_type="evidence_uploaded",
+        title="New evidence uploaded",
+        message=f"{user.username} uploaded {media_type} evidence '{original_filename}' for {project.name}.",
+        link_path=f"/app/evidence?projectId={project_id}",
+    )
 
     try:
         await db.commit()

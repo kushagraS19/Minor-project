@@ -9,6 +9,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.delays import router as delays_router
 from app.api.routes.evidence import router as evidence_router
 from app.api.routes.health import router as health_router
+from app.api.routes.notifications import router as notifications_router
 from app.api.routes.progress import router as progress_router
 from app.api.routes.project_chat import router as project_chat_router
 from app.api.routes.projects import router as projects_router
@@ -48,6 +49,7 @@ if cors_origins:
 
 app.include_router(health_router)
 app.include_router(auth_router)
+app.include_router(notifications_router)
 app.include_router(admin_router)
 app.include_router(projects_router)
 app.include_router(schedule_router)

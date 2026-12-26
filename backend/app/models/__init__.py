@@ -7,6 +7,7 @@ from app.models.delay_explanation import DelayExplanation
 from app.models.evidence import Evidence
 from app.models.evidence_review import EvidenceReviewEvent
 from app.models.milestone import Milestone
+from app.models.notification import Notification
 from app.models.progress_record import ProgressRecord
 from app.models.progress_update import ProgressUpdate
 from app.models.project import Project
@@ -22,6 +23,7 @@ __all__ = [
     "Project",
     "Activity",
     "Milestone",
+    "Notification",
     "ProgressRecord",
     "ProgressUpdate",
     "ProjectAssignment",

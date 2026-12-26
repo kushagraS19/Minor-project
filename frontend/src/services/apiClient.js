@@ -708,3 +708,27 @@ export async function fetchAdminDelays(params = {}) {
 export async function fetchAdminActivityLogs(params = {}) {
   return apiRequest(`/api/admin/activity-logs${buildAdminQuery(params)}`);
 }
+
+export async function fetchNotifications({ unreadOnly = false, limit = 30, offset = 0 } = {}) {
+  const params = new URLSearchParams();
+  if (unreadOnly) params.set('unread_only', 'true');
+  params.set('limit', String(limit));
+  params.set('offset', String(offset));
+  return apiRequest(`/api/notifications?${params.toString()}`);
+}
+
+export async function fetchUnreadNotificationCount() {
+  return apiRequest('/api/notifications/unread-count');
+}
+
+export async function markNotificationRead(notificationId) {
+  return apiRequest(`/api/notifications/${notificationId}/read`, {
+    method: 'PATCH',
+  });
+}
+
+export async function markAllNotificationsRead() {
+  return apiRequest('/api/notifications/mark-all-read', {
+    method: 'POST',
+  });
+}
