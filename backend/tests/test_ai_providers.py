@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 
 import httpx
@@ -6,8 +7,10 @@ import httpx
 from app.core.config import Settings
 from app.services.ai_factory import get_embedding_provider, get_llm_provider
 from app.services.ai_providers import (
+    BaseLLMProvider,
     DisabledEmbeddingProvider,
     DisabledLLMProvider,
+    LLMResponse,
     MockEmbeddingProvider,
     MockLLMProvider,
 )
@@ -260,5 +263,180 @@ def test_gemini_timeout_and_error_handling_never_leaks_secrets():
         assert ee_res.success is False
         assert "authentication failed (HTTP 401)" in ee_res.error_message
         assert secret_key not in ee_res.error_message
+
+    asyncio.run(run())
+
+
+class _TextOnlyLLMProvider(BaseLLMProvider):
+    name = "text-only-stub"
+
+    async def generate_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        response_schema=None,
+        timeout_seconds=None,
+    ) -> LLMResponse:
+        return LLMResponse(
+            success=True,
+            provider_name=self.name,
+            model_name=self.model_name,
+            data={"ok": True},
+        )
+
+
+def test_generate_structured_with_document_providers_and_validation():
+    """Verify BaseLLMProvider default, DisabledLLMProvider, and MockLLMProvider document behavior."""
+
+    async def run():
+        text_only = _TextOnlyLLMProvider(model_name="stub-1")
+        unsupported = await text_only.generate_structured_with_document(
+            "sys", "user", b"%PDF-1.4 test", "application/pdf"
+        )
+        assert unsupported.success is False
+        assert unsupported.data is None
+        assert "not supported" in (unsupported.error_message or "")
+
+        disabled = DisabledLLMProvider(reason="AI disabled")
+        dis_res = await disabled.generate_structured_with_document(
+            "sys", "user", b"%PDF-1.4 test", "application/pdf"
+        )
+        assert dis_res.success is False
+        assert dis_res.provider_name == "disabled"
+        assert dis_res.error_message == "AI disabled"
+
+        mock_ok = MockLLMProvider(canned_data={"activities": []})
+        ok_res = await mock_ok.generate_structured_with_document(
+            "sys", "user", b"%PDF-1.4 test", "application/pdf"
+        )
+        assert ok_res.success is True
+        assert ok_res.data == {"activities": []}
+
+        empty_bytes = await mock_ok.generate_structured_with_document(
+            "sys", "user", b"", "application/pdf"
+        )
+        assert empty_bytes.success is False
+        assert "empty" in (empty_bytes.error_message or "").lower()
+
+        missing_mime = await mock_ok.generate_structured_with_document(
+            "sys", "user", b"%PDF-1.4 test", "   "
+        )
+        assert missing_mime.success is False
+        assert "mime" in (missing_mime.error_message or "").lower()
+
+    asyncio.run(run())
+
+
+def test_gemini_document_payload_parsing_and_error_handling():
+    """Verify GeminiLLMProvider sends inlineData PDF payload, parses JSON, and handles errors safely."""
+
+    async def run():
+        secret_key = "secret-doc-key-987654"
+        sample_pdf = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF"
+        captured_payloads: list[dict] = []
+
+        def ok_handler(request: httpx.Request) -> httpx.Response:
+            assert request.headers.get("x-goog-api-key") == secret_key
+            assert secret_key not in str(request.url)
+            body = json.loads(request.content.decode("utf-8"))
+            captured_payloads.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": '```json\n{"activities": [{"name": "Footing"}], "milestones": []}\n```'
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        gemini = GeminiLLMProvider(
+            api_key=secret_key,
+            transport=httpx.MockTransport(ok_handler),
+        )
+        res = await gemini.generate_structured_with_document(
+            system_prompt="Extract schedule",
+            user_prompt="Inspect attached PDF",
+            document_bytes=sample_pdf,
+            mime_type="application/pdf",
+            response_schema={"type": "object"},
+        )
+        assert res.success is True
+        assert res.provider_name == "gemini"
+        assert res.data == {"activities": [{"name": "Footing"}], "milestones": []}
+        assert len(captured_payloads) == 1
+        sent = captured_payloads[0]
+        assert sent["systemInstruction"] == {"parts": [{"text": "Extract schedule"}]}
+        assert sent["generationConfig"]["responseMimeType"] == "application/json"
+        assert sent["generationConfig"]["responseSchema"] == {"type": "object"}
+        parts = sent["contents"][0]["parts"]
+        assert parts[0] == {"text": "Inspect attached PDF"}
+        assert parts[1] == {
+            "inlineData": {
+                "mimeType": "application/pdf",
+                "data": base64.b64encode(sample_pdf).decode("ascii"),
+            }
+        }
+
+        # Empty bytes and missing MIME type fail before calling transport
+        def fail_if_called(_req: httpx.Request) -> httpx.Response:
+            raise AssertionError("Transport should not be called for invalid document input")
+
+        guard_llm = GeminiLLMProvider(
+            api_key=secret_key,
+            transport=httpx.MockTransport(fail_if_called),
+        )
+        empty_res = await guard_llm.generate_structured_with_document(
+            "sys", "user", b"", "application/pdf"
+        )
+        assert empty_res.success is False
+        assert "empty" in (empty_res.error_message or "").lower()
+
+        mime_res = await guard_llm.generate_structured_with_document(
+            "sys", "user", sample_pdf, ""
+        )
+        assert mime_res.success is False
+        assert "mime" in (mime_res.error_message or "").lower()
+
+        # Gemini HTTP error safely mapped without leaking API key
+        err_llm = GeminiLLMProvider(
+            api_key=secret_key,
+            retry_backoff_seconds=0.0,
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    400,
+                    json={"error": {"message": f"Bad request for {secret_key}"}},
+                )
+            ),
+        )
+        err_res = await err_llm.generate_structured_with_document(
+            "sys", "user", sample_pdf, "application/pdf"
+        )
+        assert err_res.success is False
+        assert "HTTP 400" in (err_res.error_message or "")
+        assert secret_key not in (err_res.error_message or "")
+
+        # Malformed JSON from Gemini fails cleanly
+        bad_json_llm = GeminiLLMProvider(
+            api_key=secret_key,
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={"candidates": [{"content": {"parts": [{"text": "not-json"}]}}]},
+                )
+            ),
+        )
+        bad_res = await bad_json_llm.generate_structured_with_document(
+            "sys", "user", sample_pdf, "application/pdf"
+        )
+        assert bad_res.success is False
+        assert bad_res.data is None
 
     asyncio.run(run())

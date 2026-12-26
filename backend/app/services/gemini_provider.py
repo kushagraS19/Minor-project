@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import logging
 import math
@@ -98,10 +99,11 @@ class GeminiLLMProvider(BaseLLMProvider):
         self._max_retries = max(0, max_retries)
         self._retry_backoff_seconds = max(0.0, retry_backoff_seconds)
 
-    async def generate_structured(
+    async def _generate_structured_parts(
         self,
+        *,
         system_prompt: str,
-        user_prompt: str,
+        user_parts: list[dict[str, Any]],
         response_schema: dict[str, Any] | None = None,
         timeout_seconds: float | None = None,
     ) -> LLMResponse:
@@ -123,7 +125,7 @@ class GeminiLLMProvider(BaseLLMProvider):
 
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "contents": [{"role": "user", "parts": user_parts}],
             "generationConfig": generation_config,
         }
         headers = {
@@ -239,6 +241,61 @@ class GeminiLLMProvider(BaseLLMProvider):
             model_name=self.model_name,
             data=parsed,
             raw_text=raw_text,
+        )
+
+    async def generate_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        response_schema: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> LLMResponse:
+        return await self._generate_structured_parts(
+            system_prompt=system_prompt,
+            user_parts=[{"text": user_prompt}],
+            response_schema=response_schema,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def generate_structured_with_document(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        document_bytes: bytes,
+        mime_type: str,
+        response_schema: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> LLMResponse:
+        if not document_bytes:
+            return LLMResponse(
+                success=False,
+                provider_name=self.name,
+                model_name=self.model_name,
+                error_message="Document payload cannot be empty.",
+            )
+        normalized_mime = mime_type.strip() if isinstance(mime_type, str) else ""
+        if not normalized_mime:
+            return LLMResponse(
+                success=False,
+                provider_name=self.name,
+                model_name=self.model_name,
+                error_message="Document MIME type is required.",
+            )
+        encoded_b64 = base64.b64encode(document_bytes).decode("ascii")
+        user_parts: list[dict[str, Any]] = [
+            {"text": user_prompt},
+            {
+                "inlineData": {
+                    "mimeType": normalized_mime,
+                    "data": encoded_b64,
+                }
+            },
+        ]
+        return await self._generate_structured_parts(
+            system_prompt=system_prompt,
+            user_parts=user_parts,
+            response_schema=response_schema,
+            timeout_seconds=timeout_seconds,
         )
 
 

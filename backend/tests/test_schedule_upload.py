@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import io
+import json
 from typing import Any
 import uuid
 import zipfile
@@ -15,6 +17,7 @@ from app.models.activity import Activity
 from app.models.milestone import Milestone
 from app.models.user import User
 from app.services.ai_providers import BaseLLMProvider, DisabledLLMProvider, LLMResponse
+from app.services.gemini_provider import GeminiLLMProvider
 
 
 class SpyScheduleExtractionLLMProvider(BaseLLMProvider):
@@ -458,6 +461,126 @@ def test_pdf_schedule_upload_text_and_scanned_gemini_extraction(tmp_path, monkey
                     ).scalars().all()
                     assert len(acts) == 1 and acts[0].name == "First Floor Slab Pour"
                     assert len(mss) == 1 and mss[0].name == "Slab De-shuttering"
+        finally:
+            app.dependency_overrides.clear()
+            await _cleanup_users(pm)
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_pdf_schedule_upload_with_real_gemini_provider_and_mock_transport(tmp_path, monkeypatch):
+    """Verify PDF schedule upload works end-to-end with real GeminiLLMProvider and mocked HTTP."""
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    suffix = _unique_suffix()
+    pm = f"gpdf_pm_{suffix}"
+    secret_key = "test-gemini-pdf-secret-key"
+    pdf_bytes = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF"
+    captured_requests: list[dict[str, Any]] = []
+
+    def ok_transport(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "activities": [
+                                                {
+                                                    "name": "Basement Raft Pour",
+                                                    "description": "Reinforcement and M30 pour",
+                                                    "planned_start_date": "2026-08-01",
+                                                    "planned_end_date": "2026-08-10",
+                                                    "duration_days": 10,
+                                                    "status": "not_started",
+                                                }
+                                            ],
+                                            "milestones": [
+                                                {
+                                                    "name": "Raft Completion",
+                                                    "description": "Cube test passed",
+                                                    "planned_date": "2026-08-11",
+                                                    "status": "pending",
+                                                }
+                                            ],
+                                            "extraction_notes": ["Parsed via Gemini inline PDF"],
+                                            "warnings": [],
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    gemini_llm = GeminiLLMProvider(
+        api_key=secret_key,
+        transport=httpx.MockTransport(ok_transport),
+        retry_backoff_seconds=0.0,
+    )
+
+    async def scenario():
+        app.dependency_overrides[get_schedule_llm_provider] = lambda: gemini_llm
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+            ) as client:
+                _, pm_tok = await _register_and_login(client, pm, "project_manager")
+                proj_resp = await client.post(
+                    "/api/projects",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    json={
+                        "name": "Gemini PDF Upload Project",
+                        "planned_start_date": "2026-08-01",
+                        "planned_end_date": "2026-09-30",
+                    },
+                )
+                assert proj_resp.status_code == 201
+                project_id = proj_resp.json()["id"]
+
+                up_resp = await client.post(
+                    f"/api/projects/{project_id}/schedule/upload",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    files={"file": ("site_schedule.pdf", pdf_bytes, "application/pdf")},
+                )
+                assert up_resp.status_code == 201, up_resp.text
+                body = up_resp.json()
+                assert body["file_type"] == "pdf"
+                assert body["provider_name"] == "gemini"
+                assert len(body["extracted_payload"]["activities"]) == 1
+                assert body["extracted_payload"]["activities"][0]["name"] == "Basement Raft Pour"
+                assert len(captured_requests) == 1
+                parts = captured_requests[0]["contents"][0]["parts"]
+                assert parts[1]["inlineData"]["mimeType"] == "application/pdf"
+                assert parts[1]["inlineData"]["data"] == base64.b64encode(pdf_bytes).decode("ascii")
+
+                # Upstream Gemini failure maps cleanly to 503 without exposing secrets
+                failing_gemini = GeminiLLMProvider(
+                    api_key=secret_key,
+                    transport=httpx.MockTransport(
+                        lambda _req: httpx.Response(
+                            503,
+                            json={"error": {"message": f"Service unavailable {secret_key}"}},
+                        )
+                    ),
+                    max_retries=0,
+                )
+                app.dependency_overrides[get_schedule_llm_provider] = lambda: failing_gemini
+                fail_resp = await client.post(
+                    f"/api/projects/{project_id}/schedule/upload",
+                    headers={"Authorization": f"Bearer {pm_tok}"},
+                    files={"file": ("site_schedule_retry.pdf", pdf_bytes, "application/pdf")},
+                )
+                assert fail_resp.status_code == 503
+                assert secret_key not in fail_resp.text
         finally:
             app.dependency_overrides.clear()
             await _cleanup_users(pm)

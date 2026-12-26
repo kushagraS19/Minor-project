@@ -45,6 +45,26 @@ class BaseLLMProvider(ABC):
     ) -> LLMResponse:
         """Generate a structured JSON response from system and user prompts."""
 
+    async def generate_structured_with_document(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        document_bytes: bytes,
+        mime_type: str,
+        response_schema: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> LLMResponse:
+        """Generate structured JSON from prompts and an attached document payload."""
+        return LLMResponse(
+            success=False,
+            provider_name=self.name,
+            model_name=self.model_name,
+            data=None,
+            error_message=(
+                f"Document-based structured generation is not supported by provider '{self.name}'."
+            ),
+        )
+
 
 class BaseEmbeddingProvider(ABC):
     """Provider-independent interface for generating text embeddings."""
@@ -87,6 +107,23 @@ class DisabledLLMProvider(BaseLLMProvider):
         self,
         system_prompt: str,
         user_prompt: str,
+        response_schema: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> LLMResponse:
+        return LLMResponse(
+            success=False,
+            provider_name=self.name,
+            model_name=self.model_name,
+            data=None,
+            error_message=self.reason,
+        )
+
+    async def generate_structured_with_document(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        document_bytes: bytes,
+        mime_type: str,
         response_schema: dict[str, Any] | None = None,
         timeout_seconds: float | None = None,
     ) -> LLMResponse:
@@ -165,6 +202,38 @@ class MockLLMProvider(BaseLLMProvider):
             provider_name=self.name,
             model_name=self.model_name,
             data=dict(self.canned_data),
+        )
+
+    async def generate_structured_with_document(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        document_bytes: bytes,
+        mime_type: str,
+        response_schema: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> LLMResponse:
+        if not document_bytes:
+            return LLMResponse(
+                success=False,
+                provider_name=self.name,
+                model_name=self.model_name,
+                data=None,
+                error_message="Document payload cannot be empty.",
+            )
+        if not isinstance(mime_type, str) or not mime_type.strip():
+            return LLMResponse(
+                success=False,
+                provider_name=self.name,
+                model_name=self.model_name,
+                data=None,
+                error_message="Document MIME type is required.",
+            )
+        return await self.generate_structured(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_schema=response_schema,
+            timeout_seconds=timeout_seconds,
         )
 
 
